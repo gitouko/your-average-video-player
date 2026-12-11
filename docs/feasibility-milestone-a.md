@@ -9,7 +9,7 @@ Date: 2026-12-11. Environment: x86-64 Linux cloud workspace (2 cores, no macOS, 
 | One engine for play, reverse, ±10×, freeze, LiveScrub, loop and Varispeed, with independent pitch | **Feasible.** Measured position tracking within 2.5–6.9 ms median error behind a constant 25–30 ms lag (D1). |
 | LiveScrub responsiveness (< 50 ms target) | **Met for the processing part** with a 60/15 ms stretcher configuration: 30 ms output latency + 10 ms gesture smoothing. Device output latency comes on top (built-in speaker is small; Bluetooth is typically far larger). |
 | Zero-speed freeze | **Feasible only with a patch** to Signalsmith Stretch 1.4.0 (§2.4). |
-| Pitch accuracy | Within 5 cents for upward shifts and 16.5 cents down to −12 semitones; downward shifts beyond −12 can be off by 25–130 cents on pure tones (§2.5). |
+| Pitch accuracy | Within 5.1 cents for upward shifts and 16.5 cents down to −12 semitones; downward shifts beyond −12 can be off by 25–130 cents on pure tones (§2.5). |
 | CPU | About 1.1% of one 2.3 GHz desktop core for stereo 48 kHz; worst callback 0.25 ms of a 5.3 ms budget. Device not measured. |
 | PocketSphinx captions from manipulated audio | **Feasible.** See §3. |
 | Caption inaccuracy 0–100% | **Feasible.** See §4. |
