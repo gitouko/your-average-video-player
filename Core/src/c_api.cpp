@@ -42,6 +42,13 @@ yavp_source *yavp_source_create(const char *path, int channels, int64_t capacity
 	return new yavp_source{std::move(s)};
 }
 
+yavp_source *yavp_source_create_silent(const char *path, int64_t frames, char *error, int size) {
+	std::string err;
+	auto s = Source::createSilent(path ? path : "", frames, err);
+	if (!s) { copyString(err, error, size); return nullptr; }
+	return new yavp_source{std::move(s)};
+}
+
 yavp_source *yavp_source_open_complete(const char *path, int channels, int64_t frames, char *error, int size) {
 	std::string err;
 	auto s = Source::openComplete(path ? path : "", channels, frames, err);

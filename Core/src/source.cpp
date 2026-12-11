@@ -34,6 +34,17 @@ std::shared_ptr<Source> Source::create(const std::string &path, int channels, in
 	return s;
 }
 
+std::shared_ptr<Source> Source::createSilent(const std::string &path, int64_t frames, std::string &error) {
+	auto s = create(path, 1, frames, error);
+	if (!s) return nullptr;
+	// The sparse file reads as zeros, and an all-zero waveform is the zero-initialised pyramid.
+	for (size_t l = 0; l < s->levels.size(); ++l)
+		s->levelBuckets[l]->store(int64_t(s->levels[l].size()) / 2, std::memory_order_release);
+	s->available.store(frames, std::memory_order_release);
+	s->complete.store(true, std::memory_order_release);
+	return s;
+}
+
 std::shared_ptr<Source> Source::openComplete(const std::string &path, int channels, int64_t frames, std::string &error) {
 	if (channels < 1 || channels > 2 || frames <= 0) { error = "invalid source format"; return nullptr; }
 	std::shared_ptr<Source> s(new Source());

@@ -1,0 +1,64 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core tests (Linux)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash # -eo pipefail: a failing command fails the step even when piped
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the C++ core with sanitizers
+        run: Scripts/test-core.sh --sanitize
+
+  ios:
+    name: iOS build, tests and unsigned IPA
+    needs: core
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          cmake --version
+      - name: Fetch PocketSphinx
+        run: Scripts/fetch-deps.sh
+      - name: Unit tests (simulator)
+        run: |
+          sim=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcodebuild test -project App/YourAverageVideoPlayer.xcodeproj -scheme YourAverageVideoPlayer \
+            -destination "id=$sim" -resultBundlePath build/TestResults.xcresult | tail -n 60
+      - name: Device build (unsigned)
+        run: |
+          xcodebuild build -project App/YourAverageVideoPlayer.xcodeproj -scheme YourAverageVideoPlayer \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 40
+      - name: Package IPA
+        run: Scripts/package-ipa.sh build/DerivedData/Build/Products/Release-iphoneos/YourAverageVideoPlayer.app build/YourAverageVideoPlayer.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YourAverageVideoPlayer-unsigned-ipa
+          path: build/YourAverageVideoPlayer.ipa
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: build/TestResults.xcresult
+          retention-days: 7

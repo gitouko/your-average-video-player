@@ -15,6 +15,8 @@ public:
 	// Creates (truncating) a cache file sized for `capacityFrames`. Returns nullptr and sets
 	// `error` on failure.
 	static std::shared_ptr<Source> create(const std::string &path, int channels, int64_t capacityFrames, std::string &error);
+	// Complete silent source (sparse file: no disk use) for media without an audio track.
+	static std::shared_ptr<Source> createSilent(const std::string &path, int64_t frames, std::string &error);
 	// Opens a complete cache written earlier and rebuilds the waveform from it.
 	static std::shared_ptr<Source> openComplete(const std::string &path, int channels, int64_t frames, std::string &error);
 	~Source();

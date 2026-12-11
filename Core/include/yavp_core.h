@@ -24,6 +24,8 @@ enum { YAVP_CHANNELS_STEREO = 0, YAVP_CHANNELS_LEFT = 1, YAVP_CHANNELS_RIGHT = 2
 
 /* Creates a cache file for up to capacity_frames frames (1 or 2 channels). NULL on failure. */
 yavp_source *yavp_source_create(const char *cache_path, int channels, int64_t capacity_frames, char *error, int error_size);
+/* Complete silent source (sparse file) for media without audio. */
+yavp_source *yavp_source_create_silent(const char *cache_path, int64_t frames, char *error, int error_size);
 /* Opens a complete cache written earlier; rebuilds the waveform (reads the whole file). */
 yavp_source *yavp_source_open_complete(const char *cache_path, int channels, int64_t frames, char *error, int error_size);
 /* Decode thread. Returns false when writing failed (see yavp_source_write_error). */

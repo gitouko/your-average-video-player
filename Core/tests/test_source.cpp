@@ -2,6 +2,7 @@
 #include "helpers.hpp"
 
 #include <random>
+#include <sys/stat.h>
 
 using namespace test;
 
@@ -82,6 +83,20 @@ TEST(reopened_cache_has_same_waveform) {
 	r->waveform(0, 0, 50000, 40, a2.data(), b2.data());
 	CHECK(a1 == a2 && b1 == b2);
 	CHECK(yavp::Source::openComplete(path, 1, 60000, err) == nullptr); // too short for the claimed length
+	std::remove(path.c_str());
+}
+
+TEST(silent_source_is_complete_and_uses_no_disk) {
+	std::string err, path = tempPath("silent");
+	auto s = yavp::Source::createSilent(path, int64_t(sr * 7200), err); // two hours
+	CHECK(s);
+	CHECK(s->isComplete() && s->lengthFrames() == int64_t(sr * 7200));
+	CHECK(s->sample(0, int64_t(sr * 3600)) == 0);
+	float mn = 1, mx = -1;
+	s->waveform(0, 0, sr * 7200, 1, &mn, &mx);
+	CHECK(mn == 0 && mx == 0);
+	struct stat st {};
+	CHECK(::stat(path.c_str(), &st) == 0 && st.st_blocks * 512 < 1024 * 1024);
 	std::remove(path.c_str());
 }
 

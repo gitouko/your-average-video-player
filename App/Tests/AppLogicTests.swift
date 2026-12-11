@@ -1,0 +1,194 @@
+import XCTest
+@testable import YourAverageVideoPlayer
+
+final class CaptionComposerTests: XCTestCase {
+    private func segment(_ id: UInt64, final: Bool, updated: Double, _ words: [(String, Bool)]) -> CaptionSnapshot.Segment {
+        .init(id: id, final: final, start: 0, end: 1, updated: updated, words: words.map { .init(text: $0.0, stable: $0.1) })
+    }
+
+    func testFinishedPhrasesExpireAfterPersistence() {
+        let s = CaptionSnapshot(now: 10, dropped: 0, segments: [
+            segment(1, final: true, updated: 2, [("old", true)]),
+            segment(2, final: true, updated: 9, [("recent", true), ("phrase", true)]),
+        ])
+        XCTAssertEqual(CaptionComposer.blocks(s, mode: .phrases, persistence: 4, now: 10), ["recent phrase"])
+    }
+
+    func testWordByWordShowsOnlyStableLeadingWords() {
+        let s = CaptionSnapshot(now: 5, dropped: 0, segments: [
+            segment(1, final: false, updated: 5, [("going", true), ("to", true), ("thee", false), ("store", true)]),
+        ])
+        XCTAssertEqual(CaptionComposer.blocks(s, mode: .wordByWord, persistence: 4, now: 5), ["going to"])
+        XCTAssertEqual(CaptionComposer.blocks(s, mode: .phrases, persistence: 4, now: 5), [])
+    }
+
+    func testSnapshotDecodesCoreJSON() {
+        let json = #"{"now":1.5,"dropped":0,"segments":[{"id":3,"final":true,"start":0.2,"end":1.1,"updated":1.4,"words":[{"text":"he's","stable":true}]}]}"#
+        let s = CaptionSnapshot.decode(Data(json.utf8))
+        XCTAssertEqual(s?.segments.first?.words.first?.text, "he's")
+    }
+
+    func testWrapKeepsWordsWhole() {
+        let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 20)]
+        let lines = CaptionRenderer.wrap("the quick brown fox jumps over the lazy dog", width: 120, attributes: attrs)
+        XCTAssertGreaterThan(lines.count, 1)
+        XCTAssertEqual(lines.joined(separator: " "), "the quick brown fox jumps over the lazy dog")
+    }
+}
+
+final class SettingsTests: XCTestCase {
+    func testMissingAndInvalidFieldsFallBackToDefaults() throws {
+        let json = #"{"theme":"dark","defaultSpeed":55,"captionInaccuracy":0.374,"captionStyle":{"fontSize":200,"maxLines":0,"fontName":"Nope"},"unknownKey":1}"#
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(s.theme, .dark)
+        XCTAssertEqual(s.defaultSpeed, 10)
+        XCTAssertEqual(s.captionInaccuracy, 0.37, accuracy: 1e-9)
+        XCTAssertEqual(s.captionStyle.fontSize, CaptionStyle.sizeRange.upperBound)
+        XCTAssertEqual(s.captionStyle.maxLines, 1)
+        XCTAssertEqual(s.captionStyle.fontName, CaptionStyle.fonts[0])
+        XCTAssertTrue(s.captionsEnabled)
+    }
+
+    func testRoundTripThroughUserDefaults() {
+        let defaults = UserDefaults(suiteName: "settings-test-\(UUID().uuidString)")!
+        var s = AppSettings()
+        s.captionMode = .phrases
+        s.captionStyle.textColor = StoredColor(red: 1, green: 0, blue: 0)
+        SettingsStore.save(s, to: defaults)
+        XCTAssertEqual(SettingsStore.load(from: defaults), s)
+    }
+
+    func testPresetsAreValidatedOnLoad() {
+        let defaults = UserDefaults(suiteName: "presets-test-\(UUID().uuidString)")!
+        PresetStore.save([PlaybackPreset(name: "Wild", speed: 40, pitch: -99, pitchMode: .varispeed)], to: defaults)
+        let p = PresetStore.load(from: defaults)
+        XCTAssertEqual(p.first?.speed, 10)
+        XCTAssertEqual(p.first?.pitch, -36)
+    }
+}
+
+final class MediaStateTests: XCTestCase {
+    func testValidationClampsAndCleans() {
+        var s = MediaState()
+        s.position = 500
+        s.loopStart = 30
+        s.loopEnd = 10
+        s.loopEnabled = true
+        s.markers = [Marker(time: 50, name: "b"), Marker(time: 5, name: "a"), Marker(time: 400, name: "gone")]
+        s.validate(duration: 120)
+        XCTAssertEqual(s.position, 120)
+        XCTAssertNil(s.loopStart)
+        XCTAssertFalse(s.loopEnabled)
+        XCTAssertEqual(s.markers.map(\.name), ["a", "b"])
+    }
+
+    func testOlderStoredStateDecodes() throws {
+        let s = try JSONDecoder().decode(MediaState.self, from: Data(#"{"position":12.5,"speed":0.5}"#.utf8))
+        XCTAssertEqual(s.position, 12.5)
+        XCTAssertEqual(s.speed, 0.5)
+        XCTAssertEqual(s.channelMode, .stereo)
+    }
+}
+
+final class FormattingTests: XCTestCase {
+    func testTime() {
+        XCTAssertEqual(Format.time(0), "0:00.0")
+        XCTAssertEqual(Format.time(83.45), "1:23.4")
+        XCTAssertEqual(Format.time(3723.9, tenths: false), "1:02:03")
+        XCTAssertEqual(Format.time(.nan), "--:--")
+    }
+
+    func testSpeedAndPitch() {
+        XCTAssertEqual(Format.speed(0), "0×")
+        XCTAssertEqual(Format.speed(-0.25), "-0.25×")
+        XCTAssertEqual(Format.semitones(7), "+7 st")
+        XCTAssertEqual(Format.semitones(-3.25), "-3.25 st")
+        XCTAssertEqual(Format.semitones(0.001), "0 st")
+    }
+
+    func testWaveformTickSteps() {
+        XCTAssertEqual(WaveformCanvas.tickStep(for: 0.5), 0.1)
+        XCTAssertEqual(WaveformCanvas.tickStep(for: 8), 1)
+        XCTAssertEqual(WaveformCanvas.tickStep(for: 3600), 600)
+    }
+}
+
+final class RecorderHelperTests: XCTestCase {
+    func testRecordingSizeKeepsAspectAndEvenDimensions() {
+        let s = SessionRecorder.recordingSize(for: CGSize(width: 3840, height: 2160))
+        XCTAssertEqual(s, CGSize(width: 1920, height: 1080))
+        let odd = SessionRecorder.recordingSize(for: CGSize(width: 641, height: 359))
+        XCTAssertEqual(Int(odd.width) % 2, 0)
+        XCTAssertEqual(Int(odd.height) % 2, 0)
+    }
+
+    func testOrientationFromTrackTransform() {
+        XCTAssertEqual(SessionRecorder.orientation(for: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 1080, ty: 0)), .right)
+        XCTAssertEqual(SessionRecorder.orientation(for: .identity), .up)
+    }
+
+    func testFileNamesAreSanitised() {
+        let url = SessionRecorder.newURL(title: "Wh@t? a/b: clip", ext: "m4a")
+        XCTAssertFalse(url.lastPathComponent.contains("/"))
+        XCTAssertFalse(url.lastPathComponent.contains("?"))
+        XCTAssertTrue(url.lastPathComponent.hasPrefix("Wh t a b clip"))
+    }
+}
+
+final class CoreBridgeTests: XCTestCase {
+    private func sineSource(seconds: Double, hz: Double = 440) throws -> CoreSource {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pcm").path
+        let frames = Int(seconds * CoreSource.sampleRate)
+        let source = try CoreSource.create(path: path, channels: 2, capacityFrames: Int64(frames))
+        var pcm = [Int16](repeating: 0, count: frames * 2)
+        for i in 0..<frames {
+            let v = Int16(12000 * sin(2 * Double.pi * hz * Double(i) / CoreSource.sampleRate))
+            pcm[2 * i] = v
+            pcm[2 * i + 1] = v
+        }
+        XCTAssertTrue(pcm.withUnsafeBufferPointer { source.append($0.baseAddress!, frames: frames) })
+        source.finish(complete: true)
+        return source
+    }
+
+    func testPlayerRendersAndAdvances() throws {
+        let player = CorePlayer()
+        let source = try sineSource(seconds: 5)
+        player.setSource(source)
+        var l = [Float](repeating: 0, count: 512), r = l
+        l.withUnsafeMutableBufferPointer { lp in r.withUnsafeMutableBufferPointer { rp in
+            player.render(left: lp.baseAddress!, right: rp.baseAddress!, frames: 512)
+        } }
+        player.setPlaying(true)
+        var energy: Float = 0
+        for _ in 0..<200 {
+            l.withUnsafeMutableBufferPointer { lp in r.withUnsafeMutableBufferPointer { rp in
+                player.render(left: lp.baseAddress!, right: rp.baseAddress!, frames: 512)
+            } }
+            energy += l.reduce(0) { $0 + $1 * $1 }
+        }
+        XCTAssertGreaterThan(energy, 1)
+        XCTAssertEqual(player.status().position, 200 * 512 / CoreSource.sampleRate, accuracy: 0.02)
+    }
+
+    func testExportProducesExactLength() throws {
+        let source = try sineSource(seconds: 4)
+        let export = try CoreExport(source: source, start: 1, end: 3, speed: 2, semitones: 5, mode: .independent, channels: .stereo)
+        XCTAssertEqual(export.totalFrames, Int64(CoreSource.sampleRate))
+        var l = [Float](repeating: 0, count: 4096), r = l
+        var total = 0
+        while true {
+            let n = l.withUnsafeMutableBufferPointer { lp in r.withUnsafeMutableBufferPointer { rp in
+                export.render(left: lp.baseAddress!, right: rp.baseAddress!, maxFrames: 4096)
+            } }
+            if n == 0 { break }
+            total += n
+        }
+        XCTAssertEqual(total, Int(CoreSource.sampleRate))
+    }
+
+    func testInvalidExportThrows() throws {
+        let source = try sineSource(seconds: 1)
+        XCTAssertThrowsError(try CoreExport(source: source, start: 0, end: 1, speed: 0, semitones: 0, mode: .independent, channels: .stereo))
+    }
+}
