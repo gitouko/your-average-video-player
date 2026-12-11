@@ -1,0 +1,5 @@
+config,block_ms,interval_ms,split,input_latency_ms,output_latency_ms,seek_window_ms
+default,120,30,0,60.0,60.0,150.0
+cheaper,100,40,1,50.0,90.0,140.0
+lowlat,60,15,0,30.0,30.0,75.0
+lowlat-split,60,15,1,30.0,45.0,75.0
