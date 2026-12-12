@@ -1,0 +1,89 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core tests (Linux)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash # -eo pipefail: a failing command fails the step even when piped
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the C++ core (AddressSanitizer, UBSan)
+        run: Scripts/test-core.sh --sanitize
+      - name: Cross-thread tests (ThreadSanitizer)
+        run: Scripts/test-core.sh --tsan
+
+  ios:
+    name: iOS build, tests and unsigned IPA
+    needs: core
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          cmake --version
+      - name: Fetch PocketSphinx
+        run: Scripts/fetch-deps.sh
+      - name: Unit tests (simulator)
+        run: |
+          sim=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          mkdir -p build
+          xcodebuild test -project App/YourAverageVideoPlayer.xcodeproj -scheme YourAverageVideoPlayer \
+            -destination "id=$sim" -resultBundlePath build/TestResults.xcresult 2>&1 | tee build/test.log | tail -n 60
+      - name: Device build (unsigned)
+        run: |
+          xcodebuild build -project App/YourAverageVideoPlayer.xcodeproj -scheme YourAverageVideoPlayer \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee build/device-build.log | tail -n 40
+      - name: Compiler warnings
+        if: always()
+        run: |
+          { echo "### Compiler warnings"; echo '```'
+            grep -h -E "^/.*: warning: " build/*.log 2>/dev/null | sed "s|$GITHUB_WORKSPACE/||" | sort -u || true
+            echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check app bundle
+        run: |
+          app=build/DerivedData/Build/Products/Release-iphoneos/YourAverageVideoPlayer.app
+          lipo -archs "$app/YourAverageVideoPlayer" | tee /dev/stderr | grep -qw arm64
+          for f in en-us/feat.params en-us/mdef en-us/means en-us/variances en-us/sendump en-us/transition_matrices en-us/noisedict en-us.lm.bin cmudict-en-us.dict; do
+            test -s "$app/SpeechModels/$f" || { echo "::error::missing SpeechModels/$f"; exit 1; }
+          done
+          test ! -e "$app/SpeechModels/en-us-phone.lm.bin"
+          test -s "$app/Assets.car"
+          for key in CFBundleIdentifier CFBundleShortVersionString MinimumOSVersion UIBackgroundModes; do
+            printf '%s: ' "$key"; /usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist" | tr -s ' \n' ' '; echo
+          done
+          otool -L "$app/YourAverageVideoPlayer" | sed 1d
+          du -sh "$app" "$app/SpeechModels"
+      - name: Package IPA
+        run: Scripts/package-ipa.sh build/DerivedData/Build/Products/Release-iphoneos/YourAverageVideoPlayer.app build/YourAverageVideoPlayer.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YourAverageVideoPlayer-unsigned-ipa
+          path: build/YourAverageVideoPlayer.ipa
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: |
+            build/TestResults.xcresult
+            build/*.log
+          retention-days: 7

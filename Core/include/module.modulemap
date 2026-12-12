@@ -1,0 +1,4 @@
+module YAVPCore {
+	header "yavp_core.h"
+	export *
+}

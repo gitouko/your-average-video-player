@@ -1,0 +1,5 @@
+config,budget_us,mean_us,p99_us,max_us,blocks_over_budget,realtime_factor
+default,5333,62.3,411.1,655.7,0/11250,0.0117
+cheaper,5333,41.3,79.0,144.2,0/11250,0.0077
+lowlat,5333,59.1,203.1,253.3,0/11250,0.0111
+lowlat-split,5333,61.2,98.6,139.0,0/11250,0.0115
