@@ -71,7 +71,8 @@ enum MediaInspector {
 
 /// Decodes one audio track to 48 kHz 16-bit PCM in the core's file cache, on a background
 /// queue, so playback can start while the rest is still decoding.
-final class AudioDecodeJob {
+/// Runs on a background queue while the main thread may cancel it; `cancelled` is lock-protected.
+final class AudioDecodeJob: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 

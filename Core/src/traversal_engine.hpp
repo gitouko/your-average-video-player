@@ -67,7 +67,6 @@ private:
 	std::vector<float> scratchL, scratchR;
 	float *scratch[2];
 	int lookahead = 0, seekLength = 0, jumpThreshold = 0;
-	double sampleRate;
 
 	PitchMode mode = PitchMode::independent;
 	ChannelMode channelMode = ChannelMode::stereo;

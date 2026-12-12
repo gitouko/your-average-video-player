@@ -8,7 +8,7 @@ namespace yavp {
 // Fixed seed: the stretcher randomises phases for large stretches; a fixed seed keeps renders
 // (exports in particular) reproducible.
 TraversalEngine::TraversalEngine(double rate, int maxFrames, double blockSeconds, double intervalSeconds)
-	: stretch(0x59415650), sampleRate(rate) {
+	: stretch(0x59415650) {
 	stretch.configure(2, int(rate * blockSeconds), int(rate * intervalSeconds), false);
 	lookahead = stretch.inputLatency();
 	seekLength = stretch.seekLength();

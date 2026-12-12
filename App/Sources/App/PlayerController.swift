@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation // AVAssetTrack is handed to the decode queue; it is only read there
 import MediaPlayer
 import Observation
 import UIKit
@@ -220,13 +220,14 @@ final class PlayerController {
         let job = AudioDecodeJob()
         decodeJob = job
         let asset = info.asset, track = info.audioAssetTracks[trackIndex], duration = info.duration
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let owner = MainQueueRef(self)
+        DispatchQueue.global(qos: .userInitiated).async {
             do {
                 try job.run(asset: asset, track: track, channels: channels, into: source, duration: duration) { p in
-                    DispatchQueue.main.async { if self?.decodeJob === job { self?.decodeProgress = p } }
+                    DispatchQueue.main.async { if let self = owner.object, self.decodeJob === job { self.decodeProgress = p } }
                 }
                 DispatchQueue.main.async {
-                    guard let self, self.decodeJob === job, source.isComplete else { return }
+                    guard let self = owner.object, self.decodeJob === job, source.isComplete else { return }
                     AudioCacheStore.markComplete(key, meta: .init(frames: source.lengthFrames, channels: channels, signature: signature))
                     AudioCacheStore.prune(current: key)
                     self.decodeProgress = 1
@@ -234,7 +235,7 @@ final class PlayerController {
                 }
             } catch {
                 DispatchQueue.main.async {
-                    guard let self, self.decodeJob === job else { return }
+                    guard let self = owner.object, self.decodeJob === job else { return }
                     self.decodeJob = nil
                     let decoded = Double(source.availableFrames) / CoreSource.sampleRate
                     self.show(.error, "\(error.localizedDescription) Only the first \(Format.time(decoded, tenths: false)) can be played.")
@@ -844,4 +845,11 @@ final class PlayerController {
     }
 
     func clearAudioCache() { AudioCacheStore.removeAll(except: cacheKey) }
+}
+
+/// Carries a weak reference to a main-thread object through a background closure.
+/// Only read `object` on the main queue.
+struct MainQueueRef<Object: AnyObject>: @unchecked Sendable {
+    private(set) weak var object: Object?
+    init(_ object: Object) { self.object = object }
 }

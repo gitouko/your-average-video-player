@@ -15,7 +15,9 @@ private func withErrorBuffer<T>(_ body: (UnsafeMutablePointer<CChar>, Int32) -> 
 }
 
 /// Decoded 48 kHz audio of one media item: a file-backed PCM cache plus its waveform.
-final class CoreSource {
+/// Safe to share between threads: the C core allows one writer (the decoder) and any number of
+/// readers, publishing decoded frames through an atomic watermark; the Swift properties are constants.
+final class CoreSource: @unchecked Sendable {
     static let sampleRate = Double(YAVP_SAMPLE_RATE)
 
     let handle: OpaquePointer
