@@ -246,7 +246,7 @@ final class SpeechCaptioner: @unchecked Sendable {
 }
 
 /// On-device accuracy check: runs bundled LibriVox speech (public domain; the same clips the
-/// earlier PocketSphinx engine was measured on) through the caption inaccuracy and the recogniser.
+/// earlier PocketSphinx engine was measured on) through the recogniser and the caption inaccuracy.
 enum CaptionAccuracy {
     struct Result: Identifiable, Equatable {
         let inaccuracy: Double
@@ -265,24 +265,25 @@ enum CaptionAccuracy {
     ]
 
     /// `progress` gets a fraction and a status line (any thread).
+    /// Transcribes each clip once, then applies each inaccuracy level to the transcript exactly as
+    /// live captions do.
     static func run(progress: @escaping @Sendable (Double, String) -> Void) async throws -> [Result] {
         let locale = try await SpeechSetup.prepare { progress(0, $0) }
-        let audio = try clips.map { try (samples: load($0.file), text: $0.text) }
-        var results: [Result] = []
-        for (li, level) in levels.enumerated() {
-            var errors = 0.0, words = 0.0
-            for (ci, clip) in audio.enumerated() {
-                try Task.checkCancellation()
-                progress(Double(li * audio.count + ci) / Double(levels.count * audio.count),
-                         "Listening at \(Int(level * 100))% inaccuracy…")
-                var samples = clip.samples
-                CorePlayer.applyCaptionInaccuracy(&samples, intensity: level)
-                let heard = try await transcribe(samples, locale: locale)
-                let reference = normalizedWords(clip.text)
-                errors += Double(editDistance(reference, normalizedWords(heard)))
-                words += Double(reference.count)
+        try Mishearing.shared.loadNow()
+        var heard: [(reference: [String], text: String)] = []
+        for (i, clip) in clips.enumerated() {
+            try Task.checkCancellation()
+            progress(Double(i) / Double(clips.count), "Listening to clip \(i + 1) of \(clips.count)…")
+            let samples = try load(clip.file)
+            let text = try await transcribe(samples, locale: locale)
+            heard.append((normalizedWords(clip.text), text))
+        }
+        let words = Double(heard.reduce(0) { $0 + $1.reference.count })
+        let results = levels.map { level in
+            let errors = heard.reduce(0) { total, clip in
+                total + editDistance(clip.reference, normalizedWords(Mishearing.shared.phrase(clip.text, inaccuracy: level)))
             }
-            results.append(Result(inaccuracy: level, wordsRight: max(0, 1 - errors / max(words, 1))))
+            return Result(inaccuracy: level, wordsRight: max(0, 1 - Double(errors) / max(words, 1)))
         }
         progress(1, "Done")
         return results

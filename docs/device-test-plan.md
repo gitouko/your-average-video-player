@@ -30,10 +30,10 @@ For the first install on the iPhone 16 Pro (iOS 27.2). About 30–40 minutes. Us
 ## Captions
 
 16. With captions on (the default), open the spoken-word video. iOS asks once for speech recognition permission: allow it. If Settings shows "Downloading the English speech model…", wait for it (needs internet once).
-17. Settings → Captions → **Check caption accuracy** (about a minute). Note the five "% of words right" lines; the 0 % line is the accuracy target (80–90 % or better), and the others show how strongly the inaccuracy control bites. Please send these numbers.
+17. Settings → Captions → **Check caption accuracy** (under a minute). The 0 % line is the recogniser's accuracy (target: 80–90 % or better); the other lines add the mishearing on top.
 18. Play the video at 1×. Captions should be mostly right; in word-by-word style, words appear as they settle, without flickering.
 19. Slow to 0.5×, pitch down 12, reverse, freeze: captions change with what you hear.
-20. Caption inaccuracy 0 % → 100 %: captions get progressively wronger; the **audio must not change**.
+20. Caption inaccuracy 0 % → 100 % while captions are on screen: they change at once, with more and more words turning into sound-alikes ("there" → "their", "selfish" → "sell fish"); at 100 % nearly every word is misheard but captions never go blank. The **audio must not change**.
 21. Open Settings while a video plays: it opens at half height with the video still visible. Each of these is a single tap and shows on the video at once: Style (word by word / whole phrases), Font, Text colour, Background colour, Position. Size, opacity and "phrases stay for" follow the slider as you drag.
 
 ## Recording and export

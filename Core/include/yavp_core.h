@@ -83,11 +83,9 @@ void yavp_player_maintain(yavp_player *player);
 
 /* ---- Captions ---- */
 
-/* The heard signal for the app's speech recogniser: mono, 16 kHz, with the caption inaccuracy
- * applied (it never reaches what you hear or record). While active, the audio thread queues up
- * to 8 s; read it from one thread at a time. */
+/* The heard signal for the app's speech recogniser: mono, 16 kHz. While active, the audio thread
+ * queues up to 8 s; read it from one thread at a time. */
 void yavp_player_set_recognition_active(yavp_player *player, bool active);
-void yavp_player_set_caption_inaccuracy(yavp_player *player, double intensity); /* 0 ... 1 */
 /* Drops queued audio at the next read. */
 void yavp_player_reset_recognition(yavp_player *player);
 
@@ -99,10 +97,6 @@ typedef struct {
 /* Writes up to max samples that are continuous in output time; returns the count (0 if none). */
 int yavp_player_read_recognition(yavp_player *player, float *samples, int max, yavp_recognition_chunk *chunk);
 uint64_t yavp_player_recognition_dropped(const yavp_player *player);
-
-/* Applies the caption inaccuracy to a whole 16 kHz mono clip in place, exactly as the feed does
- * (for measuring recognition accuracy offline). */
-void yavp_apply_caption_inaccuracy(float *samples, int count, double intensity);
 
 /* ---- Analysis ---- */
 

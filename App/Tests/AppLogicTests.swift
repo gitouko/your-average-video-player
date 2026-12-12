@@ -233,3 +233,51 @@ final class CoreBridgeTests: XCTestCase {
         XCTAssertThrowsError(try CoreExport(source: source, start: 0, end: 1, speed: 0, semitones: 0, mode: .independent, channels: .stereo))
     }
 }
+
+final class MishearingTests: XCTestCase {
+    override func setUpWithError() throws {
+        try Mishearing.shared.loadNow()
+    }
+
+    /// Outputs of the reference implementation: `python3 docs/mishearing-reference.py --vectors`.
+    func testMatchesReferenceImplementation() {
+        let vectors: [(String, Double, String)] = [
+            ("I think we should go to the store and buy some bread before it gets too late.", 0.25, "I think we should go to though stall and bye some bread before at gets two laid."),
+            ("I think we should go to the store and buy some bread before it gets too late.", 0.5, "I think we should go to though stall and bae some bread be for at gets two lot."),
+            ("I think we should go to the store and buy some bread before it gets too late.", 1.0, "Oh thing wii shed doe due though steer under pie same bed be for out guts do light."),
+            ("He was not an ill-disposed young man, unless to be rather cold-hearted and rather selfish.", 0.3, "He was not in ill-disposed young ma'am, unless do be rapper cold-hearted owned rather selfish."),
+            ("He was not an ill-disposed young man, unless to be rather cold-hearted and rather selfish.", 0.7, "He weighs night on i'll-this posed young ma'am, unless do buy rapper killed-heart i'd earned rather selfish."),
+            ("He was not an ill-disposed young man, unless to be rather cold-hearted and rather selfish.", 1.0, "Who why's nod own oil-this posed rung ma'am, in less due bay rapper coal-heart i'd fund rapper self is."),
+            ("Welcome back to the channel. Today we're going to talk about coffee.", 0.5, "Well come bag to though channel. Duh day we're going do talk about coffee."),
+            ("Welcome back to the channel. Today we're going to talk about coffee.", 1.0, "Well come pack due though chapel. Duh day where glowing due took up out cocky."),
+            ("I don’t know what happened, but THERE was a dog.", 0.6, "I donate know white hammond, but DARE was i dig."),
+            ("I don’t know what happened, but THERE was a dog.", 1.0, "Oh donate new weight hammond, bet FAIR wise oh dig."),
+        ]
+        for (text, x, expected) in vectors {
+            XCTAssertEqual(Mishearing.shared.phrase(text, inaccuracy: x), expected, "\(Int(x * 100))%: \(text)")
+        }
+    }
+
+    func testZeroInaccuracyChangesNothing() {
+        let text = "I think we should go to the store and buy some bread."
+        XCTAssertEqual(Mishearing.shared.phrase(text, inaccuracy: 0), text)
+    }
+
+    func testRaisingInaccuracyOnlyAddsMishearings() {
+        let words = "there store bread think coming selfish young power late because tonight channel coffee".split(separator: " ").map(String.init)
+        for word in words where Mishearing.shared.phrase(word, inaccuracy: 0.3) != word {
+            XCTAssertNotEqual(Mishearing.shared.phrase(word, inaccuracy: 0.8), word, word)
+        }
+    }
+
+    func testShareOfWordsChangedFollowsTheSetting() {
+        let text = "So I was walking down the street the other day and I saw this guy with a huge dog and I thought that is not a dog that is a horse. Welcome back to the channel today we are going to talk about how to make the perfect cup of coffee at home without any fancy equipment."
+        let words = text.split(separator: " ")
+        for x in [0.25, 0.5, 0.75] {
+            let heard = Mishearing.shared.phrase(text, inaccuracy: x)
+            let changed = CaptionAccuracy.wordErrorRate(reference: text, hypothesis: heard)
+            XCTAssertEqual(changed, x, accuracy: 0.15, "at \(x): \(heard)")
+        }
+        XCTAssertGreaterThan(words.count, 50)
+    }
+}

@@ -102,9 +102,11 @@ struct CaptionTranscript {
 }
 
 /// Chooses what to show: finished phrases stay for `persistence` seconds; in word-by-word mode
-/// the phrase being recognised shows each word once it has stopped changing.
+/// the phrase being recognised shows each word once it has stopped changing. Caption inaccuracy
+/// (0...1) then turns that share of words into sound-alikes (see `Mishearing`).
 enum CaptionComposer {
-    static func blocks(_ snapshot: CaptionSnapshot, mode: CaptionMode, persistence: Double, now: Double) -> [String] {
+    static func blocks(_ snapshot: CaptionSnapshot, mode: CaptionMode, persistence: Double, now: Double,
+                       inaccuracy: Double = 0) -> [String] {
         var out: [String] = []
         for segment in snapshot.segments {
             let words: [String]
@@ -115,7 +117,10 @@ enum CaptionComposer {
                 guard mode == .wordByWord else { continue }
                 words = Array(segment.words.prefix { $0.stable }.map(\.text))
             }
-            if !words.isEmpty { out.append(words.joined(separator: " ")) }
+            if !words.isEmpty {
+                let phrase = words.joined(separator: " ")
+                out.append(inaccuracy > 0 ? Mishearing.shared.phrase(phrase, inaccuracy: inaccuracy) : phrase)
+            }
         }
         return out
     }

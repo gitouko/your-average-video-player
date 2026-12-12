@@ -4,7 +4,7 @@ A video and audio player for iPhone and iPad that is mostly about bending sound:
 
 - **LiveScrub** — drag the waveform and hear it as you drag, forwards and backwards; hold still and the sound freezes.
 - **Speed and pitch, separately** — speed from −10× to +10× (negative plays in reverse, 0 freezes), pitch ±36 semitones to the cent. **Varispeed** couples them like a tape machine.
-- **Captions that mishear** — Apple's on-device speech recognition listens to the sound *as you hear it*, so slowing, pitching, reversing or scrubbing changes what it thinks it heard. At normal speed it gets most words right; a **caption inaccuracy** control (0–100%) makes it mishear more, without touching the audio.
+- **Captions that mishear** — Apple's on-device speech recognition listens to the sound *as you hear it*, so slowing, pitching, reversing or scrubbing changes what it thinks it heard. At normal speed it gets most words right; the **caption inaccuracy** control (0–100%) turns that share of words into sound-alikes ("I don't know" → "I donate know"), without touching the audio.
 - **Record the session** — sound only (M4A/WAV) or picture and sound (MP4), with captions burned in if you like.
 - Loops, markers, a spectrum and piano keyboard showing the strongest note, presets, export of processed audio, background playback.
 

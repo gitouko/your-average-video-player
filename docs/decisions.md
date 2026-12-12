@@ -30,7 +30,7 @@ Segmentation uses the PocketSphinx endpointer plus a maximum segment length, bec
 
 Live cepstral mean normalisation carries across utterances; a large change in caption-inaccuracy intensity or source should reset it (`ps_set_cmn`) or the next caption segment inherits the previous statistics.
 
-## D4. Caption inaccuracy method — Default
+## D4. Caption inaccuracy method — Superseded by D12 (2026-12-12)
 
 Single-sideband frequency shift on the recognition branch, `shift = 300 Hz × intensity^0.8`. Of five methods measured it is the only one that raises WER smoothly from the 0.30 baseline to about 1.0 while the recogniser keeps outputting words (no blank captions). Noise, low-pass and chopping turn into deletions and silence; VTLN warping is too weak. Calibration in `feasibility-milestone-a.md` §4 (for PocketSphinx). With D10 the curve is unchanged but uncalibrated for Apple's recogniser, which can't run on CI's virtual Macs; Settings → Captions → Check caption accuracy measures it on the phone, and the curve will be retuned from those numbers.
 
@@ -63,3 +63,13 @@ Consequences: minimum iOS 26; captions need an iPhone that supports on-device sp
 ## D11. Caption settings apply in one tap — Accepted 2026-12-12
 
 From the owner: changing the caption style must be one-hit. Style (word by word / whole phrases) and position are segmented controls, fonts are one-tap chips, colours a short palette of swatches (the system colour picker needed several taps and covered the video). A change recomposes the visible captions immediately. Settings opens at half height with the player still live, so the result shows on the video while adjusting.
+
+## D12. Caption inaccuracy mishears words, not audio — Accepted 2026-12-12
+
+The owner asked for caption inaccuracy to be rebuilt for Apple's recogniser. The D4 frequency shift was calibrated for PocketSphinx; Apple's recogniser can't run in CI, so a sound-based degradation couldn't be calibrated for it, and robust neural recognisers tend to go blank rather than mishear on distorted audio.
+
+Now the recogniser hears the real audio, and the slider turns that share of caption words into sound-alikes: homophones ("there" → "their"), words one sound away ("store" → "stall", using a phone-similarity cost), and two words that run together ("selfish" → "sell fish"). The word list is the 30,000 most frequent words of the PocketSphinx US English language model with CMU dictionary pronunciations (`lexicon.txt`, 760 KB); inflections of the same word don't count as mishearings. Choices are a deterministic hash of the word and the word before it, so captions don't flicker as tentative results update, the same phrase always mishears the same way, and raising the slider only adds mishearings. It applies at once to captions on screen and in video recordings.
+
+Measured with the reference implementation (`docs/mishearing-reference.py`) on 261 words of mixed speech-like text: 10 % → 92 % of words right, 25 % → 75 %, 50 % → 48 %, 75 % → 18 %, 100 % → 0 % (still all words, never blank). On the phone the recogniser's own errors come on top; *Check caption accuracy* reports both. The Swift port is tested against the reference's outputs.
+
+The core no longer distorts the recognition branch; the frequency shifter was removed.

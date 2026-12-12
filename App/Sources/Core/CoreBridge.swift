@@ -162,7 +162,6 @@ final class CorePlayer: @unchecked Sendable {
     }
 
     func setRecognitionActive(_ active: Bool) { yavp_player_set_recognition_active(handle, active) }
-    func setCaptionInaccuracy(_ intensity: Double) { yavp_player_set_caption_inaccuracy(handle, intensity) }
     func resetRecognition() { yavp_player_reset_recognition(handle) }
 
     /// 16 kHz mono samples continuous in output time. One reader at a time.
@@ -171,12 +170,6 @@ final class CorePlayer: @unchecked Sendable {
         var chunk = yavp_recognition_chunk()
         let n = Int(yavp_player_read_recognition(handle, base, Int32(samples.count), &chunk))
         return RecognitionChunk(count: n, outputFrame: chunk.output_frame, breakBefore: chunk.break_before)
-    }
-
-    /// Applies the caption inaccuracy to a 16 kHz clip as the recognition feed would.
-    static func applyCaptionInaccuracy(_ samples: inout [Float], intensity: Double) {
-        let count = Int32(samples.count)
-        samples.withUnsafeMutableBufferPointer { yavp_apply_caption_inaccuracy($0.baseAddress, count, intensity) }
     }
 
     func spectrum(bins: inout [Float], minHz: Float, maxHz: Float, keys: inout [Float]) {

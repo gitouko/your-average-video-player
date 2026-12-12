@@ -122,7 +122,7 @@ final class PlayerController {
         audio.onEvent = { [weak self] in self?.handleAudioEvent($0) }
         recorder.onFinish = { [weak self] in self?.recordingFinished($0) }
         core.setVolume(Float(settings.volume))
-        core.setCaptionInaccuracy(settings.captionInaccuracy)
+        Mishearing.shared.preload()
         configureRemoteCommands()
         startDisplayLink()
     }
@@ -586,7 +586,8 @@ final class PlayerController {
     /// the caption style changes.
     private func recomposeCaptions() {
         let blocks = settings.captionsEnabled
-            ? CaptionComposer.blocks(transcript.snapshot, mode: settings.captionMode, persistence: settings.captionStyle.persistence, now: heardSeconds)
+            ? CaptionComposer.blocks(transcript.snapshot, mode: settings.captionMode, persistence: settings.captionStyle.persistence,
+                                     now: heardSeconds, inaccuracy: settings.captionInaccuracy)
             : []
         if blocks != captionBlocks { captionBlocks = blocks }
     }
@@ -830,10 +831,9 @@ final class PlayerController {
         // coalesced so dragging a slider doesn't write on every step.
         scheduleSettingsSave()
         if settings.volume != old.volume { core.setVolume(Float(settings.volume)) }
-        if settings.captionInaccuracy != old.captionInaccuracy { core.setCaptionInaccuracy(settings.captionInaccuracy) }
         if settings.captionsEnabled != old.captionsEnabled { updateCaptioning() }
         if settings.captionMode != old.captionMode || settings.captionStyle.persistence != old.captionStyle.persistence
-            || settings.captionsEnabled != old.captionsEnabled {
+            || settings.captionsEnabled != old.captionsEnabled || settings.captionInaccuracy != old.captionInaccuracy {
             recomposeCaptions() // style changes show at once, not at the next result
         }
     }

@@ -43,33 +43,6 @@ void Decimator3::process(const float *in, size_t n, std::vector<float> &out) {
 	}
 }
 
-FrequencyShifter::FrequencyShifter() {
-	for (int i = 0; i < length; ++i) {
-		int k = i - length / 2;
-		hilbert[size_t(i)] = (k % 2 != 0) ? float(2.0 / (M_PI * k) * blackman(i, length)) : 0.0f;
-	}
-}
-
-void FrequencyShifter::process(float *samples, size_t n, double shiftHz) {
-	const double step = 2 * M_PI * shiftHz / 16000;
-	for (size_t s = 0; s < n; ++s) {
-		ring[size_t(ringPos)] = samples[s];
-		// Analytic signal re + j*im (Hilbert FIR, ring[ringPos] is the newest sample).
-		float im = 0;
-		for (int k = 0; k < length; ++k) im += hilbert[size_t(k)] * ring[size_t((ringPos - k + length) % length)];
-		float re = ring[size_t((ringPos - length / 2 + length) % length)];
-		ringPos = (ringPos + 1) % length;
-		// Lower sideband: every component moves down by shiftHz (the direction calibrated in Milestone A).
-		samples[s] = float(re * std::cos(phase) + im * std::sin(phase));
-		phase = std::fmod(phase + step, 2 * M_PI);
-	}
-}
-
-double inaccuracyShiftHz(double intensity) {
-	if (!(intensity > 0)) return 0;
-	return 300 * std::pow(std::min(intensity, 1.0), 0.8);
-}
-
 void RecognitionFeed::push(const float *mono, int n, int64_t outputFrame) {
 	if (n <= 0) return;
 	if (!activeFlag.load(std::memory_order_relaxed)) {
@@ -133,8 +106,6 @@ size_t RecognitionFeed::read(float *out, size_t max, RecognitionChunk &chunk) {
 	buf16.clear();
 	decimator.process(buf48.data(), take, buf16);
 	if (buf16.empty()) return 0;
-	const double shift = inaccuracyShiftHz(intensityValue.load());
-	if (shift > 0) shifter.process(buf16.data(), buf16.size(), shift);
 	const size_t n = std::min(buf16.size(), max);
 	std::copy(buf16.begin(), buf16.begin() + ptrdiff_t(n), out);
 	chunk.outputFrame = firstFrame;

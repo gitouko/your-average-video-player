@@ -39,7 +39,7 @@ struct SettingsView: View {
             } header: {
                 Text("Captions")
             } footer: {
-                Text("Captions come from Apple's speech recognition running on this iPhone. It listens to the sound as you hear it, so captions react to speed, pitch, reverse and scrubbing. Caption inaccuracy distorts only what the recogniser hears; what you hear and record is unchanged.")
+                Text("Captions come from Apple's speech recognition running on this iPhone. It listens to the sound as you hear it, so captions react to speed, pitch, reverse and scrubbing. Caption inaccuracy mishears that share of the words as sound-alikes (\u{201C}there\u{201D} as \u{201C}their\u{201D}, \u{201C}selfish\u{201D} as \u{201C}sell fish\u{201D}); what you hear and record is unchanged.")
             }
 
             Section("Caption appearance") {
@@ -182,6 +182,7 @@ struct AcknowledgementsView: View {
         List {
             Section {
                 Text("Captions use Apple's on-device speech recognition (Speech framework).")
+                Text("Caption inaccuracy uses a word list derived from the CMU Pronouncing Dictionary and the CMU Sphinx US English language model. Copyright © 1999–2016 Carnegie Mellon University. BSD-style licence.")
                 Text("Accuracy-check speech: LibriVox recording of Jane Austen's Sense and Sensibility (public domain), five clips as distributed in the CMU PocketSphinx test data.")
                 Text("Signalsmith Stretch 1.4.0 — pitch and time processing. Copyright © 2022 Geraint Luff / Signalsmith Audio Ltd. MIT licence. Modified in this app to support a stable zero-speed freeze.")
                 Text("Signalsmith Linear 0.6.4 — FFT and STFT. Copyright © 2025 Signalsmith Audio. MIT licence.")
@@ -281,7 +282,7 @@ final class CaptionAccuracyCheck {
                         self.status = "\(text) \(Int((fraction * 100).rounded()))%"
                     }
                 }
-                status = "Five clips of read speech (71 words), the same ones PocketSphinx, the previous recogniser, scored 63% on."
+                status = "Five clips of read speech (71 words), the same ones PocketSphinx, the previous recogniser, scored 63% on. The 0% line is the recogniser; the others add the mishearing on top."
             } catch {
                 status = error.localizedDescription
             }

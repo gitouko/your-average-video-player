@@ -100,7 +100,6 @@ void yavp_player_render(yavp_player *p, float *l, float *r, int frames, double h
 void yavp_player_maintain(yavp_player *p) { p->player.maintain(); }
 
 void yavp_player_set_recognition_active(yavp_player *p, bool active) { p->player.recognition().setActive(active); }
-void yavp_player_set_caption_inaccuracy(yavp_player *p, double x) { p->player.recognition().setIntensity(x); }
 void yavp_player_reset_recognition(yavp_player *p) { p->player.recognition().reset(); }
 
 int yavp_player_read_recognition(yavp_player *p, float *samples, int max, yavp_recognition_chunk *chunk) {
@@ -112,14 +111,6 @@ int yavp_player_read_recognition(yavp_player *p, float *samples, int max, yavp_r
 		chunk->break_before = c.breakBefore;
 	}
 	return int(n);
-}
-
-void yavp_apply_caption_inaccuracy(float *samples, int count, double intensity) {
-	if (!samples || count <= 0) return;
-	const double shift = yavp::inaccuracyShiftHz(intensity);
-	if (shift <= 0) return;
-	yavp::FrequencyShifter shifter;
-	shifter.process(samples, size_t(count), shift);
 }
 
 uint64_t yavp_player_recognition_dropped(const yavp_player *p) {

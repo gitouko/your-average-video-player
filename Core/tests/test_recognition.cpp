@@ -40,16 +40,6 @@ Read readAll(RecognitionFeed &f, size_t max = 1600) {
 }
 } // namespace
 
-TEST(frequency_shifter_moves_a_tone_down) {
-	yavp::FrequencyShifter shifter;
-	std::vector<float> x(16000 * 2);
-	for (size_t i = 0; i < x.size(); ++i) x[i] = float(0.5 * std::sin(2 * M_PI * 1000 * double(i) / 16000));
-	shifter.process(x.data(), x.size(), 300);
-	// measureFrequency assumes 48 kHz; scale for 16 kHz.
-	double f = measureFrequency(x, 1000, x.size() - 1) / 3;
-	CHECK_NEAR(f, 700, 2);
-}
-
 TEST(decimator_passes_speech_band_and_rejects_aliases) {
 	for (auto [hz, passes] : {std::pair{1000.0, true}, std::pair{12000.0, false}}) {
 		yavp::Decimator3 d;
@@ -60,18 +50,6 @@ TEST(decimator_passes_speech_band_and_rejects_aliases) {
 		double level = rms(out, 1000, out.size());
 		CHECK(passes ? level > 0.3 : level < 0.01);
 	}
-}
-
-TEST(inaccuracy_mapping) {
-	CHECK(yavp::inaccuracyShiftHz(0) == 0);
-	CHECK(yavp::inaccuracyShiftHz(-1) == 0 && yavp::inaccuracyShiftHz(NAN) == 0);
-	double previous = 0;
-	for (double x = 0.05; x <= 1.0001; x += 0.05) { // strictly increasing, capped at 100 %
-		double s = yavp::inaccuracyShiftHz(x);
-		CHECK(s > previous);
-		previous = s;
-	}
-	CHECK(yavp::inaccuracyShiftHz(2) == yavp::inaccuracyShiftHz(1));
 }
 
 TEST(feed_delivers_heard_audio_at_16k_with_output_time) {
@@ -104,16 +82,6 @@ TEST(reads_stop_at_discontinuities) {
 	CHECK(r.chunks[1].breakBefore && r.chunks[1].outputFrame == 480000);
 	CHECK(r.chunks[2].breakBefore && r.chunks[2].outputFrame == 480000 + 24000);
 	CHECK(r.sizes[0] == 8000 && r.sizes[1] == 8000 && r.sizes[2] == 4000);
-}
-
-TEST(inaccuracy_reaches_only_the_feed) {
-	RecognitionFeed f;
-	f.setActive(true);
-	f.setIntensity(1);
-	pushAll(f, tone(1000, 1), 0);
-	auto r = readAll(f);
-	double shifted = measureFrequency(r.samples, 2000, r.samples.size()) / 3;
-	CHECK_NEAR(shifted, 1000 - yavp::inaccuracyShiftHz(1), 3);
 }
 
 TEST(inactive_feed_queues_nothing) {
@@ -157,7 +125,7 @@ TEST(overflow_is_counted_and_marked) {
 }
 
 TEST(audio_consumer_and_control_threads_run_concurrently) {
-	// Audio thread pushes, one consumer reads, the UI changes inaccuracy and resets. Run under
+	// Audio thread pushes, one consumer reads, the UI resets and switches the feed on. Run under
 	// ThreadSanitizer to check for races.
 	RecognitionFeed f;
 	f.setActive(true);
@@ -178,7 +146,7 @@ TEST(audio_consumer_and_control_threads_run_concurrently) {
 	bool resetDone = false;
 	for (;;) {
 		const bool finished = done.load(); // read before draining, so the drain sees every push
-		f.setIntensity(total % 2 ? 0.3 : 0.7);
+		f.setActive(true);
 		if (!resetDone && total >= 3200) { f.reset(); resetDone = true; }
 		while (size_t n = f.read(buf.data(), buf.size(), c)) {
 			if (!c.breakBefore && lastEnd >= 0 && c.outputFrame != lastEnd) ordered = false;
