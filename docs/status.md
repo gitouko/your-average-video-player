@@ -1,54 +1,59 @@
 # Development status
 
-Updated 2026-12-11.
+Updated 2026-12-12.
 
-**Version:** 1.0.0, feature-complete in code; **not yet run on a device**.
-**Repository:** github.com/gitouko/your-average-video-player (public). Work is on branch `app-v1`, draft pull request #1 into `main`. Merging is the owner's decision.
+**Version:** 1.0.0, running on the owner's iPhone 16 Pro (iOS 27.2) since 2026-12-12, installed with Sideloadly. Since then, on branch `captions-v2` (pull request #2):
+
+1. Captions use Apple's on-device speech recognition instead of PocketSphinx (decision D10); the owner found PocketSphinx got most words wrong.
+2. Caption settings apply in one tap and show on the live video (D11).
+3. Caption inaccuracy mishears words as sound-alikes, rebuilt for Apple's recogniser (D12).
+4. Captions are transcribed ahead of playback and shown exactly when each word is heard (D13); the owner found live captions 2–4 s late. Speed, pitch, freezes and reverse act on captions through "Effects make captions mishear".
+5. A seed (typed, or random from the dice) gives each run its own mishearings (D14). The owner confirmed captions now show instantly.
+
+**Repository:** github.com/gitouko/your-average-video-player (public). `main` holds 1.0.0 as merged by the owner; merging #2 is the owner's decision.
 
 ## Verified
 
 | What | How | Result |
 |---|---|---|
-| C++ core: playback engine, freeze, LiveScrub, loops, Varispeed, limiter, timeline, spectrum, recording tap, captions worker, export | 45 tests on Linux in CI, also under AddressSanitizer + UBSan; ThreadSanitizer locally | All pass |
-| Caption accuracy (LibriVox sample from PocketSphinx's test data) | Core test | Word error rate 0.37 at 0 % caption inaccuracy, 0.92 at 100 %, while still producing 94 % as many words as were spoken (captions don't go blank) |
-| Swift app compiles for the simulator and for devices | CI, Xcode 27 on macOS 27 | Builds with no compiler warnings; 18 unit tests pass in the iPhone simulator |
-| App bundle contents | CI check before packaging | arm64; all speech-model files present; bundle ID `com.gitouko.youraveragevideoplayer`, version 1.0.0, iOS 17.0 or later, background audio declared |
-| Unsigned IPA is produced | CI artifact `YourAverageVideoPlayer-unsigned-ipa` (29 MB; GitHub keeps each build's artifact 14 days) | Produced; not yet installed anywhere |
+| C++ core: playback engine, freeze, LiveScrub, loops, Varispeed, limiter, timeline, spectrum, recording tap, speech reader, export | 40 tests on Linux in CI, also under AddressSanitizer + UBSan; cross-thread suites under ThreadSanitizer | All pass |
+| Swift app compiles for the simulator and for devices | CI, Xcode 27 on macOS 27 | Builds with no compiler warnings |
+| App logic: caption timing from transcripts (forwards, reverse, phrases), transcript coverage and merging, recogniser word timing, effects, mishearing with and without seeds and backwards words (against the reference implementation), word error rate, settings, presets, saved per-file state, formatting, recording | 34 Swift unit tests in the iPhone simulator | All pass, no compiler warnings |
+| App bundle | CI check before packaging | arm64; minimum iOS 26.0; Speech framework linked; speech recognition usage text present; accuracy-check clips and caption word list present |
+| 1.0.0 on the owner's iPhone | Owner's device test, 2026-12-12 | Works, apart from the two issues above |
 
-The unit tests cover app logic (caption layout, settings and preset validation, saved per-file state, formatting, recording sizes and names) and the Swift–C++ bridge (render, export length, error reporting). They do not drive the interface.
+## Not yet verified
 
-## Implemented but not yet verified on a device
+These need the phone (Apple's recogniser doesn't run on GitHub's virtual Macs):
 
-All of the following run only on iOS and have been compiled, not exercised:
-
-- Audio output (AVAudioEngine), audio-session handling, interruptions, route changes, background playback and lock-screen controls.
-- Decoding of imported files into the audio cache, including progressive playback during decoding and 2-hour limit enforcement.
-- Video presentation synchronised to the audio clock, seek-chasing during scrubbing and reverse.
-- LiveScrub feel and latency, the 50 ms target, CPU and thermal load (desktop measurement: about 1 % of one core for the stretcher).
-- Live captions on device (model load time, CPU use, memory).
-- Session recording (M4A/WAV, MP4 with optional burned-in captions) and audio export.
-- Import from Files, Photos, the camera and the Music library; opening files from other apps.
-- Layout on iPhone and iPad, light/dark/system themes, Dynamic Type (text scales; waveform ruler labels and transport icons have fixed sizes), VoiceOver labels on controls.
-- Installing the IPA with AltStore Classic and refreshing it.
+- **Transcription speed on the iPhone**, so how soon captions are ready after opening a file and how long a long film takes. On an M4 Mac, Argmax measured Apple's recogniser at about 70× real time.
+- **Word timing**: whether Apple's word time ranges put each word on screen exactly as it is heard.
+- **Recognition accuracy** on real videos; *Check caption accuracy* measures it on test speech.
+- **Jumping ahead** into audio not transcribed yet: transcription restarts there; how quickly captions appear.
+- How the effects (speed, pitch, freeze drift, backwards words) feel in use.
+- Battery and heat while a long file is transcribed.
 
 ## Owner decisions recorded
 
-Accepted on 2026-12-11: PocketSphinx with the English models; Signalsmith Stretch and Linear with the freeze patch; Audiobus dropped from 1.0.0; test device iPhone 16 Pro on iOS 27.2; build repository `gitouko/your-average-video-player`.
+Accepted 2026-12-11: Signalsmith Stretch and Linear with the freeze patch; Audiobus dropped from 1.0.0; test device iPhone 16 Pro on iOS 27.2; build repository `gitouko/your-average-video-player`. PocketSphinx was also accepted then and has since been replaced.
 
-Taken as defaults and open to change (see `decisions.md`): low-latency stretcher configuration (30 ms output latency), Varispeed freeze holds the last moving pitch, captions shown unfiltered, the caption-inaccuracy method and curve.
+Accepted 2026-12-12: Apple's on-device speech recognition for captions, minimum iOS 26 (D10); caption settings in one tap, applied instantly (D11); caption inaccuracy rebuilt as word mishearing for Apple's recogniser (D12); captions transcribed ahead of playback, with effects acting on captions (D13); seeded mishearing (D14).
+
+Defaults open to change (see `decisions.md`): low-latency stretcher configuration (30 ms output latency), Varispeed freeze holds the last moving pitch, captions shown unfiltered, audio session only when something is audible.
 
 ## Known limitations
 
-- **Caption quality** is that of a small statistical recogniser: about one word in three is wrong on clear read speech before any manipulation, and more on music, noise, accents or overlapping speakers. English only.
-- **Large downward pitch shifts** are less exact: within 17 cents down to −12 semitones, up to about 50 cents at −24 and −36 on pure tones, and up to 155 cents and audibly smeared when combined with slow speeds such as 0.25× (Milestone A, `feasibility-milestone-a.md` §2.5). Upward shifts are within 5 cents. This comes from the spectral method.
-- **Bluetooth headphones** add their own delay (typically a few hundred milliseconds) that no app can remove; LiveScrub and the video stay in sync with what you hear, but the hand-to-ear delay grows.
+- **Captions need iOS 26 and an iPhone that supports Apple's on-device speech recognition**, and speech recognition permission. English (US) only. iOS downloads its English model once if it isn't on the phone already.
+- **Caption accuracy** depends on the audio: clear speech does best; music, noise and overlapping speakers do worse. Captions come from the original soundtrack, so effects change them only through "Effects make captions mishear".
+- **Captions appear for the part transcribed so far**; the "CAPTIONS n %" chip shows progress. Jumping far ahead right after opening a long file shows captions after a short delay while that part is transcribed.
+- **Large downward pitch shifts** are less exact: within 17 cents down to −12 semitones, up to about 50 cents at −24 and −36 on pure tones, and up to 155 cents and audibly smeared when combined with slow speeds such as 0.25× (`feasibility-milestone-a.md` §2.5). Upward shifts are within 5 cents.
+- **Bluetooth headphones** add their own delay (typically a few hundred milliseconds) that no app can remove.
 - **Video export** with the processed soundtrack is not in 1.0.0; session recording covers live capture. Formant control is also deferred.
-- **Protected media** (DRM) can't be opened, by design. Music-library songs must be downloaded and DRM-free.
+- **Protected media** (DRM) can't be opened. Music-library songs must be downloaded and DRM-free.
 - **Media longer than 2 hours** is refused. The audio cache uses about 690 MB per hour of stereo media and is cleared from Settings.
-- **AltStore with a free Apple ID**: the app must be refreshed every 7 days, and at most 3 sideloaded apps can be active.
+- **Sideloading with a free Apple ID**: the app must be re-signed every 7 days, and at most 3 sideloaded apps can be active.
 
 ## Next
 
-1. Install the CI-built IPA on the iPhone 16 Pro with AltStore and run the device checklist in `device-test-plan.md`.
-2. Fix what the device shows, re-run CI, repeat.
-3. When the owner accepts the device results: merge PR #1, tag `v1.0.0`, attach the IPA to a GitHub release (needs the owner's go-ahead).
+1. Owner installs the IPA from #2, runs *Check caption accuracy*, and tries captions and caption settings on real videos (`device-test-plan.md`, "Captions").
+2. Owner merges #2 when satisfied.

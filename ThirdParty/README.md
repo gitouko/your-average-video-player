@@ -1,12 +1,24 @@
 # Third-party components
 
-All three were approved by the owner on 2026-12-11.
+Approved by the owner on 2026-12-11. PocketSphinx, approved at the same time, was removed on
+2026-12-12 when captions moved to Apple's on-device speech recognition (a system framework, not
+bundled; see `docs/decisions.md` D10).
 
 | Component | Version | Licence | How it is included |
 |---|---|---|---|
-| [PocketSphinx](https://github.com/cmusphinx/pocketsphinx) | v5.1.1, commit `511126b492dcb267cf30d49d631946d7b61a9530` | BSD 2-clause (CMU); acoustic model BSD 2-clause (Alpha Cephei); language model and dictionary ship under the repository's licence | Fetched by `Scripts/fetch-deps.sh` into `ThirdParty/pocketsphinx/` (not committed). Built as a static library; `model/en-us` (minus the unused phonetic LM) is copied into the app as `SpeechModels/`, about 37 MB. |
 | [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) | 1.4.0, commit `a670068d9aeb64913331d5cc29337b19a457a7df` | MIT (`signalsmith-stretch/LICENSE.txt`) | Vendored, **modified**: see below. |
 | [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) | 0.6.4, commit `de55e6a50ffcf6f8f43f649692d94691c7025151` | MIT (`signalsmith-linear/LICENSE.txt`) | Vendored unmodified: the FFT/STFT headers Stretch needs, plus the Accelerate back end used on Apple platforms. |
+
+Caption inaccuracy bundles `App/Sources/Resources/Mishearing/lexicon.txt`: the 30,000 most
+frequent words of the PocketSphinx US English language model with their CMU Pronouncing
+Dictionary pronunciations (both from PocketSphinx v5.1.1, commit
+`511126b492dcb267cf30d49d631946d7b61a9530`; Carnegie Mellon University, BSD-style licence in
+`cmu/LICENSE.txt`). `Scripts/build-mishearing-lexicon.py` rebuilds it.
+
+The caption accuracy check bundles five short clips (25 s) from a LibriVox recording of Jane
+Austen's *Sense and Sensibility* (public domain), as distributed in PocketSphinx v5.1.1's test
+data (`test/data/librivox/`, commit `511126b492dcb267cf30d49d631946d7b61a9530`). They are in
+`App/Sources/Resources/AccuracySample/`; the reference texts are in `SpeechCaptioner.swift`.
 
 ## Local modification to Signalsmith Stretch
 

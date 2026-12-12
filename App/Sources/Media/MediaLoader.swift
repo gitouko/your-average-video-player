@@ -207,7 +207,7 @@ enum AudioCacheStore {
     static func removeAll(except current: String?) {
         let fm = FileManager.default
         for url in (try? fm.contentsOfDirectory(at: AppDirectories.audioCache, includingPropertiesForKeys: nil)) ?? [] {
-            if let current, url.deletingPathExtension().lastPathComponent == current { continue }
+            if let current, url.lastPathComponent.hasPrefix(current + ".") || url.lastPathComponent.hasPrefix(current + "-") { continue }
             try? fm.removeItem(at: url)
         }
     }

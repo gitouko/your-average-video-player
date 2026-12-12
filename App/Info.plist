@@ -20,6 +20,8 @@
 	<string>Record sound with your new video.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Open songs from your music library.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Captions are transcribed by Apple's speech recognition running on this iPhone.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

@@ -1,6 +1,7 @@
 #include "yavp_core.h"
 
 #include "player.hpp"
+#include "speech_reader.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,7 @@ using namespace yavp;
 
 struct yavp_source { std::shared_ptr<Source> source; };
 struct yavp_player { Player player; explicit yavp_player(int maxFrames) : player(maxFrames) {} };
+struct yavp_speech_reader { yavp::SpeechReader reader; };
 
 namespace {
 int copyString(const std::string &s, char *buffer, int size) {
@@ -68,6 +70,14 @@ void yavp_source_waveform(const yavp_source *s, int channel, double start, doubl
 }
 void yavp_source_release(yavp_source *s) { delete s; }
 
+yavp_speech_reader *yavp_speech_reader_create(yavp_source *s, int64_t startFrame) {
+	if (!s) return nullptr;
+	return new yavp_speech_reader{yavp::SpeechReader(s->source, startFrame)};
+}
+int yavp_speech_reader_read(yavp_speech_reader *r, float *samples, int max) { return samples ? r->reader.read(samples, max) : 0; }
+int64_t yavp_speech_reader_position(const yavp_speech_reader *r) { return r->reader.position(); }
+void yavp_speech_reader_destroy(yavp_speech_reader *r) { delete r; }
+
 yavp_player *yavp_player_create(int maxFrames) { return new yavp_player(maxFrames > 0 ? maxFrames : 4096); }
 void yavp_player_destroy(yavp_player *p) { delete p; }
 void yavp_player_set_source(yavp_player *p, yavp_source *s) { p->player.setSource(s ? s->source : nullptr); }
@@ -99,17 +109,6 @@ double yavp_player_source_position_at_output(const yavp_player *p, double frame)
 void yavp_player_render(yavp_player *p, float *l, float *r, int frames, double host) { p->player.render(l, r, frames, host); }
 void yavp_player_maintain(yavp_player *p) { p->player.maintain(); }
 
-bool yavp_player_enable_captions(yavp_player *p, const char *modelDir, char *error, int size) {
-	std::string err;
-	if (p->player.enableCaptions(modelDir ? modelDir : "", err)) return true;
-	copyString(err, error, size);
-	return false;
-}
-void yavp_player_disable_captions(yavp_player *p) { p->player.disableCaptions(); }
-void yavp_player_release_captions(yavp_player *p) { p->player.releaseCaptions(); }
-void yavp_player_set_caption_inaccuracy(yavp_player *p, double x) { p->player.setCaptionInaccuracy(x); }
-void yavp_player_reset_captions(yavp_player *p) { p->player.resetCaptions(); }
-int yavp_player_captions_json(yavp_player *p, char *buffer, int size) { return copyString(p->player.captionsJson(), buffer, size); }
 
 void yavp_player_spectrum(yavp_player *p, float *bins, int count, float minHz, float maxHz, float *keys) {
 	p->player.spectrum(bins, count, minHz, maxHz, keys);

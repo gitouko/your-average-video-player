@@ -28,7 +28,8 @@ enum LoadState: Equatable {
 }
 
 enum CaptionStatus: Equatable {
-    case off, loading, on
+    case off, on
+    case preparing(String)
     case failed(String)
 }
 
@@ -49,6 +50,10 @@ final class PlayerController {
     let library = MediaLibrary()
     @ObservationIgnored private(set) var audio: AudioOutput!
     @ObservationIgnored private var recorder: SessionRecorder!
+    @ObservationIgnored private var transcriber = PreTranscriber()
+    @ObservationIgnored private var captionEffects = CaptionEffects()
+    @ObservationIgnored private var settingsSaveScheduled = false
+    @ObservationIgnored private var accuracyCheckRunning = false
     @ObservationIgnored private(set) var source: CoreSource?
     @ObservationIgnored private(set) var info: MediaInfo?
     @ObservationIgnored private var resolved: ResolvedMedia?
@@ -69,7 +74,6 @@ final class PlayerController {
     @ObservationIgnored private var linkBusy = true
     @ObservationIgnored private var speedBeforeFreeze: Double = 1
     @ObservationIgnored private var cacheKey: String?
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     // MARK: Observed state
     var settings: AppSettings { didSet { settingsChanged(from: oldValue) } }
@@ -96,6 +100,8 @@ final class PlayerController {
     var audioTrackIndex = 0
     var captionBlocks: [String] = []
     var captionStatus = CaptionStatus.off
+    /// Share of the soundtrack transcribed so far (0...1).
+    var captionProgress: Double = 1
     var recording = RecordingState.idle
     var recordingElapsed: Double = 0
     var starving = false
@@ -112,16 +118,13 @@ final class PlayerController {
         recentItems = library.items
         audio = AudioOutput(player: core)
         recorder = SessionRecorder(player: core)
+        transcriber.onEvent = { [weak self] in self?.handleTranscriberEvent($0) }
         audio.onEvent = { [weak self] in self?.handleAudioEvent($0) }
         recorder.onFinish = { [weak self] in self?.recordingFinished($0) }
         core.setVolume(Float(settings.volume))
+        Mishearing.shared.preload()
         configureRemoteCommands()
-        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, !self.settings.captionsEnabled else { return }
-            self.core.releaseCaptions()
-        })
         startDisplayLink()
-        if settings.captionsEnabled { enableCaptions() }
     }
 
     // MARK: - Opening media
@@ -194,7 +197,7 @@ final class PlayerController {
         guard trackIndex < info.audioAssetTracks.count else {
             // Video without sound: a silent source keeps every transport feature working.
             let silent = try CoreSource.createSilent(path: path, frames: Int64(info.duration * CoreSource.sampleRate))
-            setSource(silent, trackIndex: trackIndex)
+            setSource(silent, trackIndex: trackIndex, captions: nil)
             decodeProgress = 1
             return
         }
@@ -204,7 +207,7 @@ final class PlayerController {
             let cached = try await Task.detached(priority: .userInitiated) {
                 try CoreSource.openComplete(path: path, channels: channels, frames: meta.frames)
             }.value
-            setSource(cached, trackIndex: trackIndex)
+            setSource(cached, trackIndex: trackIndex, captions: (key, signature, info.duration))
             decodeProgress = 1
             return
         }
@@ -216,7 +219,7 @@ final class PlayerController {
             throw MediaInspector.Rejected(reason: "Not enough free storage: decoding this audio needs \(Format.bytes(needed)).")
         }
         let source = try CoreSource.create(path: path, channels: channels, capacityFrames: capacity)
-        setSource(source, trackIndex: trackIndex)
+        setSource(source, trackIndex: trackIndex, captions: (key, signature, info.duration))
         decodeProgress = 0
         let job = AudioDecodeJob()
         decodeJob = job
@@ -245,10 +248,18 @@ final class PlayerController {
         }
     }
 
-    private func setSource(_ newSource: CoreSource, trackIndex: Int) {
+    /// `captions`: where to keep this soundtrack's transcript (nil for video without sound).
+    private func setSource(_ newSource: CoreSource, trackIndex: Int, captions: (key: String, signature: String, duration: Double)?) {
         source = newSource
         audioTrackIndex = trackIndex
         core.setSource(newSource)
+        captionEffects.reset()
+        if let captions {
+            transcriber.open(source: newSource, key: captions.key, signature: captions.signature, duration: captions.duration)
+        } else {
+            transcriber.close()
+        }
+        updateCaptioning()
     }
 
     func selectAudioTrack(_ index: Int) {
@@ -308,7 +319,9 @@ final class PlayerController {
         current = nil
         isPlaying = false
         hasVideo = false
-        captionBlocks = []
+        transcriber.close()
+        if !captionBlocks.isEmpty { captionBlocks = [] }
+        captionProgress = 1
         duration = 0
         position = 0
         clock.position = 0
@@ -528,29 +541,46 @@ final class PlayerController {
 
     // MARK: - Captions
 
-    private func enableCaptions() {
-        guard captionStatus != .loading, captionStatus != .on else { return }
-        guard let models = Bundle.main.url(forResource: "SpeechModels", withExtension: nil)?.path else {
-            captionStatus = .failed("Speech models are missing from this build.")
-            return
-        }
-        captionStatus = .loading
-        let core = self.core
-        core.setCaptionInaccuracy(settings.captionInaccuracy) // the core applies it once the models are loaded
-        Task.detached(priority: .utility) {
-            do {
-                try core.enableCaptions(modelDirectory: models)
-                await MainActor.run { self.captionStatus = self.settings.captionsEnabled ? .on : .off }
-            } catch {
-                await MainActor.run { self.captionStatus = .failed(error.localizedDescription) }
-            }
+    /// Captions are transcribed while they're switched on and a file is open; speech
+    /// recognition permission is asked for the first time this happens.
+    private func updateCaptioning() {
+        transcriber.setEnabled(settings.captionsEnabled && source != nil)
+        if !settings.captionsEnabled {
+            captionStatus = .off
+            if !captionBlocks.isEmpty { captionBlocks = [] }
         }
     }
 
-    private func disableCaptions() {
-        core.disableCaptions()
-        captionStatus = .off
-        captionBlocks = []
+    /// Transcription pauses while the accuracy check uses the recogniser.
+    func setAccuracyCheckRunning(_ running: Bool) {
+        transcriber.setPaused(running)
+    }
+
+    private func handleTranscriberEvent(_ event: PreTranscriber.Event) {
+        switch event {
+        case let .status(status):
+            guard settings.captionsEnabled else { return }
+            captionStatus = status
+        case .changed:
+            let progress = (transcriber.transcript.progress * 100).rounded(.down) / 100
+            if progress != captionProgress { captionProgress = progress }
+        }
+    }
+
+    /// Captions at the moment being heard: from the transcript, with the inaccuracy slider and,
+    /// if switched on, effects (speed, pitch, freezes; backwards words in reverse).
+    private func composeCaptions(at position: Double, semitones: Double) {
+        guard settings.captionsEnabled else {
+            if !captionBlocks.isEmpty { captionBlocks = [] }
+            return
+        }
+        let inaccuracy = captionEffects.inaccuracy(slider: settings.captionInaccuracy, semitones: semitones,
+                                                   enabled: settings.captionEffects)
+        let blocks = CaptionTimeline.blocks(transcriber.transcript, at: position, reverse: captionEffects.reverse,
+                                            mode: settings.captionMode, persistence: settings.captionStyle.persistence,
+                                            backwards: settings.captionEffects, inaccuracy: inaccuracy,
+                                            seed: settings.effectiveCaptionSeed)
+        if blocks != captionBlocks { captionBlocks = blocks }
     }
 
     // MARK: - Recording
@@ -665,12 +695,11 @@ final class PlayerController {
                                       style: settings.recordCaptions ? settings.captionStyle : nil)
         }
 
-        if captionStatus == .on, now - lastCaptionPoll >= 0.08 {
+        captionEffects.update(position: audible, now: now, moving: status.playing || status.scrubbing)
+        if now - lastCaptionPoll >= 1.0 / 30 {
             lastCaptionPoll = now
-            if let snapshot = CaptionSnapshot.decode(core.captionsJSON()) {
-                let blocks = CaptionComposer.blocks(snapshot, mode: settings.captionMode, persistence: settings.captionStyle.persistence, now: heardFrame / sr)
-                if blocks != captionBlocks { captionBlocks = blocks }
-            }
+            composeCaptions(at: audible, semitones: status.effectiveSemitones)
+            transcriber.playheadMoved(to: audible)
         }
 
         if now - lastUIUpdate >= 1.0 / 15 {
@@ -715,6 +744,7 @@ final class PlayerController {
         displayLink?.isPaused = true
         if case .recording(.video(_), _) = recording { stopRecording() } // video recordings end with the picture
         saveState()
+        SettingsStore.save(settings)
         scheduleBackgroundTicks()
     }
 
@@ -724,6 +754,11 @@ final class PlayerController {
         backgroundTimer = nil
         video.isActive = true
         displayLink?.isPaused = false
+        // Retry after a failure: permission or the network may have changed while away.
+        if case .failed = captionStatus, settings.captionsEnabled, source != nil {
+            transcriber.setEnabled(false)
+            updateCaptioning()
+        }
     }
 
     /// Slow ticks keep Now Playing, loop ends and saving going while audio plays in the background.
@@ -782,11 +817,27 @@ final class PlayerController {
     }
 
     private func settingsChanged(from old: AppSettings) {
-        // Controls keep values in range; stored settings are validated when loaded.
-        SettingsStore.save(settings)
+        // Controls keep values in range; stored settings are validated when loaded. Saving is
+        // coalesced so dragging a slider doesn't write on every step.
+        scheduleSettingsSave()
         if settings.volume != old.volume { core.setVolume(Float(settings.volume)) }
-        if settings.captionInaccuracy != old.captionInaccuracy { core.setCaptionInaccuracy(settings.captionInaccuracy) }
-        if settings.captionsEnabled != old.captionsEnabled { settings.captionsEnabled ? enableCaptions() : disableCaptions() }
+        if settings.captionsEnabled != old.captionsEnabled { updateCaptioning() }
+        // Caption changes show at once (otherwise at the next display tick).
+        if settings.captionMode != old.captionMode || settings.captionStyle.persistence != old.captionStyle.persistence
+            || settings.captionsEnabled != old.captionsEnabled || settings.captionInaccuracy != old.captionInaccuracy
+            || settings.captionEffects != old.captionEffects || settings.captionSeed != old.captionSeed {
+            composeCaptions(at: clock.position, semitones: effectiveSemitones)
+        }
+    }
+
+    private func scheduleSettingsSave() {
+        guard !settingsSaveScheduled else { return }
+        settingsSaveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.settingsSaveScheduled = false
+            SettingsStore.save(self.settings)
+        }
     }
 
     // MARK: - Banners

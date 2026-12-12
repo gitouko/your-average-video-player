@@ -95,7 +95,8 @@ enum ChannelMode: Int, Codable, CaseIterable {
 }
 
 /// The real-time player. Setters are cheap and thread-safe; render is called by AudioOutput.
-final class CorePlayer {
+/// The C core is safe to call from any thread except where `yavp_core.h` says otherwise.
+final class CorePlayer: @unchecked Sendable {
     let handle: OpaquePointer
     static let maxFramesPerRender = 4096
 
@@ -151,25 +152,6 @@ final class CorePlayer {
         yavp_player_source_position_at_output(handle, frame) / CoreSource.sampleRate
     }
 
-    func enableCaptions(modelDirectory: String) throws {
-        _ = try withErrorBuffer { yavp_player_enable_captions(handle, modelDirectory, $0, $1) ? true : nil }
-    }
-    func disableCaptions() { yavp_player_disable_captions(handle) }
-    func releaseCaptions() { yavp_player_release_captions(handle) }
-    func setCaptionInaccuracy(_ intensity: Double) { yavp_player_set_caption_inaccuracy(handle, intensity) }
-    func resetCaptions() { yavp_player_reset_captions(handle) }
-
-    func captionsJSON() -> Data {
-        var buffer = [CChar](repeating: 0, count: 8192)
-        var needed = Int(yavp_player_captions_json(handle, &buffer, Int32(buffer.count)))
-        if needed >= buffer.count {
-            buffer = [CChar](repeating: 0, count: needed + 1)
-            needed = Int(yavp_player_captions_json(handle, &buffer, Int32(buffer.count)))
-        }
-        return buffer.withUnsafeBufferPointer { ptr in
-            Data(bytes: ptr.baseAddress!, count: min(needed, buffer.count - 1))
-        }
-    }
 
     func spectrum(bins: inout [Float], minHz: Float, maxHz: Float, keys: inout [Float]) {
         if keys.count < 88 { keys = [Float](repeating: -120, count: 88) }
@@ -213,5 +195,30 @@ final class CoreExport {
 
     func render(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, maxFrames: Int) -> Int {
         Int(yavp_export_render(handle, left, right, Int32(maxFrames)))
+    }
+}
+
+/// The decoded soundtrack as 16 kHz mono, for transcribing captions (`yavp_speech_reader`).
+/// Use from one thread at a time.
+final class CoreSpeechReader {
+    enum Read {
+        case samples(Int)
+        case waiting // the next audio isn't decoded yet
+        case end
+    }
+
+    private let handle: OpaquePointer
+
+    init?(source: CoreSource, startFrame: Int64) {
+        guard let h = yavp_speech_reader_create(source.handle, startFrame) else { return nil }
+        handle = h
+    }
+
+    deinit { yavp_speech_reader_destroy(handle) }
+
+    func read(into samples: UnsafeMutableBufferPointer<Float>) -> Read {
+        guard let base = samples.baseAddress, !samples.isEmpty else { return .waiting }
+        let n = yavp_speech_reader_read(handle, base, Int32(samples.count))
+        return n < 0 ? .end : n == 0 ? .waiting : .samples(Int(n))
     }
 }

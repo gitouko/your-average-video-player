@@ -20,6 +20,18 @@ struct StoredColor: Codable, Equatable {
 
     static let white = StoredColor(red: 1, green: 1, blue: 1)
     static let black = StoredColor(red: 0, green: 0, blue: 0)
+
+    static let textPalette: [(name: String, color: StoredColor)] = [
+        ("White", .white), ("Yellow", StoredColor(red: 1, green: 0.86, blue: 0.2)),
+        ("Cyan", StoredColor(red: 0.35, green: 0.9, blue: 1)), ("Green", StoredColor(red: 0.45, green: 1, blue: 0.45)),
+        ("Pink", StoredColor(red: 1, green: 0.5, blue: 0.8)), ("Orange", StoredColor(red: 1, green: 0.62, blue: 0.11)),
+        ("Black", .black),
+    ]
+    static let backgroundPalette: [(name: String, color: StoredColor)] = [
+        ("Black", .black), ("Dark grey", StoredColor(red: 0.2, green: 0.2, blue: 0.22)),
+        ("Navy", StoredColor(red: 0.05, green: 0.1, blue: 0.3)), ("Purple", StoredColor(red: 0.3, green: 0.1, blue: 0.4)),
+        ("White", .white),
+    ]
 }
 
 enum ThemeChoice: String, Codable, CaseIterable, Identifiable {
@@ -121,6 +133,8 @@ struct AppSettings: Codable, Equatable {
     var captionsEnabled = true
     var captionMode = CaptionMode.wordByWord
     var captionInaccuracy: Double = 0 // 0...1
+    var captionEffects = true // speed, pitch, freezes and reverse also make captions mishear
+    var captionSeed = "" // each seed mishears its own words; empty: the default choices
     var captionStyle = CaptionStyle()
 
     var recordingAudioFormat = RecordingAudioFormat.m4a
@@ -143,6 +157,8 @@ struct AppSettings: Codable, Equatable {
         captionsEnabled = value(.captionsEnabled, d.captionsEnabled)
         captionMode = value(.captionMode, d.captionMode)
         captionInaccuracy = value(.captionInaccuracy, d.captionInaccuracy)
+        captionEffects = value(.captionEffects, d.captionEffects)
+        captionSeed = value(.captionSeed, d.captionSeed)
         captionStyle = value(.captionStyle, d.captionStyle)
         recordingAudioFormat = value(.recordingAudioFormat, d.recordingAudioFormat)
         recordCaptions = value(.recordCaptions, d.recordCaptions)
@@ -158,7 +174,16 @@ struct AppSettings: Codable, Equatable {
         captionInaccuracy = captionInaccuracy.isFinite ? (captionInaccuracy * 100).rounded().clamped(to: 0...100) / 100 : 0
         waveformSpan = waveformSpan.isFinite ? waveformSpan.clamped(to: 0.5...120) : 8
         captionStyle.validate()
+        if captionSeed.count > CaptionSeed.maxLength { captionSeed = String(captionSeed.prefix(CaptionSeed.maxLength)) }
     }
+
+    /// The seed as used for mishearing (surrounding spaces don't count).
+    var effectiveCaptionSeed: String { captionSeed.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+enum CaptionSeed {
+    static let maxLength = 40
+    static func random() -> String { String(Int.random(in: 100_000...999_999)) }
 }
 
 /// Loads and saves settings in UserDefaults.

@@ -1,51 +1,6 @@
 import AVFoundation
 import UIKit
 
-/// Snapshot of recognised segments from the core (times are output seconds).
-struct CaptionSnapshot: Decodable, Equatable {
-    struct Word: Decodable, Equatable {
-        let text: String
-        let stable: Bool
-    }
-
-    struct Segment: Decodable, Equatable {
-        let id: UInt64
-        let final: Bool
-        let start: Double
-        let end: Double
-        let updated: Double
-        let words: [Word]
-    }
-
-    let now: Double
-    let dropped: UInt64
-    let segments: [Segment]
-
-    static let empty = CaptionSnapshot(now: 0, dropped: 0, segments: [])
-
-    static func decode(_ data: Data) -> CaptionSnapshot? { try? JSONDecoder().decode(CaptionSnapshot.self, from: data) }
-}
-
-/// Chooses what to show: finished phrases stay for `persistence` seconds; in word-by-word mode
-/// the phrase being recognised shows each word once it has stopped changing.
-enum CaptionComposer {
-    static func blocks(_ snapshot: CaptionSnapshot, mode: CaptionMode, persistence: Double, now: Double) -> [String] {
-        var out: [String] = []
-        for segment in snapshot.segments {
-            let words: [String]
-            if segment.final {
-                guard now - segment.updated <= persistence else { continue }
-                words = segment.words.map(\.text)
-            } else {
-                guard mode == .wordByWord else { continue }
-                words = Array(segment.words.prefix { $0.stable }.map(\.text))
-            }
-            if !words.isEmpty { out.append(words.joined(separator: " ")) }
-        }
-        return out
-    }
-}
-
 /// Draws captions into a CGContext with UIKit (top-left origin) coordinates. Shared by the
 /// on-screen overlay and the burned-in recording so both show the same layout.
 enum CaptionRenderer {

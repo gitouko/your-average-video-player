@@ -1,4 +1,4 @@
-/* C interface to the playback, caption and analysis core of Your average video player.
+/* C interface to the playback, speech-reading and analysis core of Your average video player.
  * All audio is 48 kHz. Frames are per-channel sample indices at 48 kHz.
  * Threading rules are stated per function; "audio thread" means the real-time render callback. */
 #ifndef YAVP_CORE_H
@@ -41,6 +41,18 @@ void yavp_source_waveform(const yavp_source *source, int channel, double start_f
 /* Releases the caller's reference; players and exports keep their own. */
 void yavp_source_release(yavp_source *source);
 
+/* ---- Speech reader: the decoded soundtrack as 16 kHz mono, for transcribing captions ---- */
+
+typedef struct yavp_speech_reader yavp_speech_reader;
+/* Reads from start_frame (48 kHz) onwards; keeps its own reference to the source. */
+yavp_speech_reader *yavp_speech_reader_create(yavp_source *source, int64_t start_frame);
+/* Writes up to max samples (any non-audio thread, one at a time). Returns the count, 0 when the
+ * next audio is not decoded yet, or -1 at the end of the soundtrack. */
+int yavp_speech_reader_read(yavp_speech_reader *reader, float *samples, int max);
+/* Next 48 kHz source frame to be read. */
+int64_t yavp_speech_reader_position(const yavp_speech_reader *reader);
+void yavp_speech_reader_destroy(yavp_speech_reader *reader);
+
 /* ---- Player ---- */
 
 typedef struct {
@@ -81,27 +93,13 @@ void yavp_player_render(yavp_player *player, float *left, float *right, int fram
 /* Off the audio thread, about 10 times a second. */
 void yavp_player_maintain(yavp_player *player);
 
-/* ---- Captions ---- */
-
-/* Loads models from model_dir (slow: call off the main thread). Returns false with an error. */
-bool yavp_player_enable_captions(yavp_player *player, const char *model_dir, char *error, int error_size);
-void yavp_player_disable_captions(yavp_player *player);
-void yavp_player_release_captions(yavp_player *player);
-void yavp_player_set_caption_inaccuracy(yavp_player *player, double intensity); /* 0 ... 1 */
-void yavp_player_reset_captions(yavp_player *player);
-/* Writes a JSON snapshot:
- *   {"now":s,"dropped":frames,"segments":[{"id":n,"final":b,"start":s,"end":s,"updated":s,
- *     "words":[{"text":"...","stable":b}]}]}
- * Times are output seconds (output frame / 48000). Returns the length needed (excluding NUL). */
-int yavp_player_captions_json(yavp_player *player, char *buffer, int size);
-
 /* ---- Analysis ---- */
 
 /* dB (0 = full-scale sine, floor -120) of recent output: bin_count log-spaced bins over
  * [min_hz, max_hz] and, if keys is not NULL, the 88 piano keys A0...C8. */
 void yavp_player_spectrum(yavp_player *player, float *bins, int bin_count, float min_hz, float max_hz, float *keys);
 
-/* ---- Recording tap (processed output, never the recognition-only signal) ---- */
+/* ---- Recording tap (processed output) ---- */
 
 /* Call set_recording and read_recording from the same thread. Read until 0 after stopping. */
 void yavp_player_set_recording(yavp_player *player, bool active);
