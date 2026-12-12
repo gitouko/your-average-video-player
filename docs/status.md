@@ -14,8 +14,9 @@ Updated 2026-12-12.
 | What | How | Result |
 |---|---|---|
 | C++ core: playback engine, freeze, LiveScrub, loops, Varispeed, limiter, timeline, spectrum, recording tap, recognition feed, export | 45 tests on Linux in CI, also under AddressSanitizer + UBSan; cross-thread suites under ThreadSanitizer | All pass |
-| Swift app compiles for the simulator and for devices | CI, Xcode 27 on macOS 27 | See the CI run on #2 |
-| App logic: caption transcript and layout, word error rate, settings, presets, saved per-file state, formatting, recording | 21 Swift unit tests in the iPhone simulator | See the CI run on #2 |
+| Swift app compiles for the simulator and for devices | CI, Xcode 27 on macOS 27 | Builds with no compiler warnings |
+| App logic: caption transcript and layout, word error rate, settings, presets, saved per-file state, formatting, recording | 21 Swift unit tests in the iPhone simulator | All pass |
+| App bundle | CI check before packaging | arm64; minimum iOS 26.0; Speech framework linked; speech recognition usage text present; accuracy-check clips present; IPA 1.3 MB (was 29 MB with PocketSphinx) |
 | 1.0.0 on the owner's iPhone | Owner's device test, 2026-12-12 | Works, apart from the two issues above |
 
 ## Not yet verified
