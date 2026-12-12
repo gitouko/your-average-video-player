@@ -56,6 +56,7 @@ final class PlayerController {
     @ObservationIgnored private var displayLink: CADisplayLink?
     @ObservationIgnored private var backgroundTimer: Timer?
     @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var keptAwake = false
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var lastEndedCount: UInt32 = 0
     @ObservationIgnored private var lastUIUpdate: Double = 0
@@ -692,6 +693,13 @@ final class PlayerController {
 
         // Save power when nothing moves.
         let busy = status.playing || status.scrubbing || recording.isActive
+        // AVPlayer only holds the screen awake while it plays itself; reverse, freeze and scrubbing
+        // move the picture with AVPlayer paused, so keep the screen on whenever video is moving.
+        let keepAwake = busy && hasVideo
+        if keepAwake != keptAwake {
+            keptAwake = keepAwake
+            UIApplication.shared.isIdleTimerDisabled = keepAwake
+        }
         if busy != linkBusy {
             linkBusy = busy
             displayLink?.preferredFrameRateRange = busy ? CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
