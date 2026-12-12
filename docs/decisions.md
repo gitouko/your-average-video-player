@@ -22,9 +22,9 @@ Configuration (Default): block 60 ms / interval 15 ms (30 ms output latency) rat
 
 Rejected alternatives: AVAudioUnitTimePitch (documented limits of ±2400 cents and a minimum rate of 1/32, so it cannot cover ±36 semitones or zero speed; from Apple's documentation, not yet re-checked on device); a custom granular engine (more code, and no better quality, than an available processor under a permissive licence).
 
-## D3. Recognition on a branch of the processed signal — Accepted 2026-12-11 (PocketSphinx with English models approved)
+## D3. Recognition on a branch of the processed signal — Accepted 2026-12-11; recogniser replaced by D10
 
-Processed output → downmix → 48→16 kHz decimation → optional recognition-only degradation → PocketSphinx, on a non-real-time thread fed by a bounded queue. Captions therefore follow what the manipulated audio sounds like, in output chronology. Degradation never touches the audible or recorded signal.
+Processed output → downmix → 48→16 kHz decimation → optional recognition-only degradation → recogniser, on a non-real-time thread fed by a bounded queue. (Originally PocketSphinx; since D10, Apple's SpeechTranscriber. The PocketSphinx-specific notes below are kept for history.) Captions therefore follow what the manipulated audio sounds like, in output chronology. Degradation never touches the audible or recorded signal.
 
 Segmentation uses the PocketSphinx endpointer plus a maximum segment length, because a sustained zero-speed freeze of a voiced sound never ends "speech".
 
@@ -32,7 +32,7 @@ Live cepstral mean normalisation carries across utterances; a large change in ca
 
 ## D4. Caption inaccuracy method — Default
 
-Single-sideband frequency shift on the recognition branch, `shift = 300 Hz × intensity^0.8`. Of five methods measured it is the only one that raises WER smoothly from the 0.30 baseline to about 1.0 while the recogniser keeps outputting words (no blank captions). Noise, low-pass and chopping turn into deletions and silence; VTLN warping is too weak. Calibration in `feasibility-milestone-a.md` §4; to be re-checked on device with more real speech.
+Single-sideband frequency shift on the recognition branch, `shift = 300 Hz × intensity^0.8`. Of five methods measured it is the only one that raises WER smoothly from the 0.30 baseline to about 1.0 while the recogniser keeps outputting words (no blank captions). Noise, low-pass and chopping turn into deletions and silence; VTLN warping is too weak. Calibration in `feasibility-milestone-a.md` §4 (for PocketSphinx). With D10 the curve is unchanged but uncalibrated for Apple's recogniser, which can't run on CI's virtual Macs; Settings → Captions → Check caption accuracy measures it on the phone, and the curve will be retuned from those numbers.
 
 ## D5. Varispeed at zero speed holds the last moving pitch — Default
 
@@ -53,3 +53,13 @@ The PocketSphinx US English language model includes profanity, and misrecognitio
 ## D9. Audio session only when something is audible — Default
 
 The app takes the audio session (non-mixable `.playback`) on the first play, scrub or recording, not at launch or when a file opens, so opening the app doesn't stop other apps' audio. Once taken it is kept while the app is in the foreground, so LiveScrub responds without restarting the engine. In the background with nothing playing or recording, the app stops the engine and releases the session (`notifyOthersOnDeactivation`) so iOS can suspend it. After an interruption, playback resumes only if it was playing when the interruption began and iOS allows it.
+
+## D10. Captions use Apple's on-device speech recognition — Accepted 2026-12-12
+
+The owner's first device test found PocketSphinx captions mostly wrong and set the target at about 80–90 % of words right at 0 % caption inaccuracy. PocketSphinx got 63 % on clean read speech here and does worse on real video audio. Apple's SpeechTranscriber (iOS 26+) measured about 2 % word errors on LibriSpeech clean read speech and about 4.6 % on noisy speech in an independent benchmark (Inscribe), and 14 % on earnings-call conversation (Argmax). The owner chose it over keeping PocketSphinx as a fallback or bundling Whisper.
+
+Consequences: minimum iOS 26; captions need an iPhone that supports on-device speech recognition (not the Simulator, not GitHub's virtual Macs); the app asks for speech recognition permission the first time captions are needed; iOS may download its English model once. PocketSphinx and its 37 MB of models are gone. The C++ core keeps the recognition branch (`RecognitionFeed`) and the inaccuracy; the app reads it at 16 kHz and feeds `SpeechAnalyzer` with tentative results on (`fastResults` off, as it trades accuracy for speed), and closes phrases at seeks, loops and pauses and after 0.6 s without audio.
+
+## D11. Caption settings apply in one tap — Accepted 2026-12-12
+
+From the owner: changing the caption style must be one-hit. Style (word by word / whole phrases) and position are segmented controls, fonts are one-tap chips, colours a short palette of swatches (the system colour picker needed several taps and covered the video). A change recomposes the visible captions immediately. Settings opens at half height with the player still live, so the result shows on the video while adjusting.
