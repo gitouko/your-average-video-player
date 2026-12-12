@@ -110,6 +110,7 @@ final class SpeechCaptioner: @unchecked Sendable {
 
     private let core: CorePlayer
     private var task: Task<Void, Never>?
+    private var stopping: Task<Void, Never>? // a stopped session still tearing down
     private let lock = NSLock()
     private var fedSeconds = 0.0    // analyzer input time fed so far (feed task)
     private var ignoreBefore = 0.0  // results ending before this belong to cleared captions
@@ -121,21 +122,25 @@ final class SpeechCaptioner: @unchecked Sendable {
     /// Main thread.
     func start() {
         guard task == nil else { return }
-        task = Task.detached(priority: .userInitiated) { [weak self] in await self?.run() }
+        // The core's feed has one reader: wait until a stopped session has finished reading.
+        let previous = stopping
+        task = Task.detached(priority: .userInitiated) { [weak self] in
+            await previous?.value
+            await self?.run()
+        }
     }
 
     /// Main thread.
     func stop() {
         task?.cancel()
+        stopping = task
         task = nil
         core.setRecognitionActive(false)
     }
 
     /// Main thread: results for audio heard so far are no longer wanted (new file, cleared captions).
     func discardPending() {
-        lock.lock()
-        ignoreBefore = fedSeconds
-        lock.unlock()
+        lock.withLock { ignoreBefore = fedSeconds }
     }
 
     private func report(_ event: Event) {
@@ -176,10 +181,10 @@ final class SpeechCaptioner: @unchecked Sendable {
             }
         }
 
-        lock.lock()
-        fedSeconds = 0
-        ignoreBefore = 0
-        lock.unlock()
+        lock.withLock {
+            fedSeconds = 0
+            ignoreBefore = 0
+        }
         core.resetRecognition()
         core.setRecognitionActive(true)
         report(.running)
@@ -188,13 +193,11 @@ final class SpeechCaptioner: @unchecked Sendable {
         core.setRecognitionActive(false)
         continuation.finish()
         results.cancel()
-        try? await analyzer.cancelAndFinishNow()
+        await analyzer.cancelAndFinishNow()
     }
 
     private func deliver(_ text: String, isFinal: Bool, end: Double) {
-        lock.lock()
-        let stale = end.isFinite && end <= ignoreBefore
-        lock.unlock()
+        let stale = lock.withLock { end.isFinite && end <= ignoreBefore }
         if !stale { report(.result(text: text, isFinal: isFinal)) }
     }
 
@@ -227,9 +230,8 @@ final class SpeechCaptioner: @unchecked Sendable {
                     continuation.yield(AnalyzerInput(buffer: converted))
                 }
                 fed += Double(chunk.count) / 16000
-                lock.lock()
-                fedSeconds = fed
-                lock.unlock()
+                let total = fed
+                lock.withLock { fedSeconds = total }
             }
             if heardSomething {
                 idleSince = nil

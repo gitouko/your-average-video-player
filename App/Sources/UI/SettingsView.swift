@@ -275,9 +275,9 @@ final class CaptionAccuracyCheck {
         controller.setAccuracyCheckRunning(true) // live captions pause so the check has the recogniser
         Task {
             do {
-                results = try await CaptionAccuracy.run { [weak self] fraction, text in
+                results = try await CaptionAccuracy.run { fraction, text in
                     Task { @MainActor in
-                        guard let self, self.isRunning else { return }
+                        guard self.isRunning else { return }
                         self.status = "\(text) \(Int((fraction * 100).rounded()))%"
                     }
                 }
