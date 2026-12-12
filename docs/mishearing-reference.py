@@ -50,7 +50,8 @@ def best(d):  # lowest cost, then most frequent
     return min(d.items(), key=lambda kv: (kv[1], rank[kv[0]]))
 
 _cache = {}
-def candidates(word):
+def scored(word):
+    """Sound-alikes of word with their scores, best first (independent of the seed)."""
     if word in _cache: return _cache[word]
     p = pron[word]; out = {}
     def add(w, c):
@@ -69,9 +70,18 @@ def candidates(word):
         parts = w.split(' ')
         r = sum(rank[x] for x in parts) / len(parts)
         return (c + 0.3 * r / 20000, w)
-    res = [w for w, c in sorted(out.items(), key=score)]
+    res = [(score(item)[0], item[0]) for item in sorted(out.items(), key=score)]
     _cache[word] = res
     return res
+
+JITTER = 0.4
+def candidates(word, seed=''):
+    """Each seed nudges every candidate's score by up to JITTER, so it has its own favourites."""
+    base = scored(word)
+    if not seed: return [w for _, w in base]
+    return [w for _, w in sorted((sc + JITTER * fnv01('rank|' + seed + '|' + word + '|' + w), w) for sc, w in base)]
+
+def seeded(seed, s): return (seed + '#' + s) if seed else s
 
 _back = {}
 def backwards(word):
@@ -116,25 +126,25 @@ def fnv01(s):
 
 def is_word_char(ch): return ch.isalpha() or ch.isdigit() or ch in "'’"
 
-def mishear_word(core, x, prev):
+def mishear_word(core, x, prev, seed=''):
     key = core.lower().replace('’', "'")
-    if x <= 0 or fnv01('pick|' + prev + '|' + key) >= x or key not in pron: return core
-    c = candidates(key)
+    if x <= 0 or fnv01(seeded(seed, 'pick|' + prev + '|' + key)) >= x or key not in pron: return core
+    c = candidates(key, seed)
     if not c: return core
     pool = max(1, int(1 + x * 4))
-    rep = c[int(fnv01('which|' + prev + '|' + key) * min(pool, len(c)))]
+    rep = c[int(fnv01(seeded(seed, 'which|' + prev + '|' + key)) * min(pool, len(c)))]
     if len(core) > 1 and core == core.upper(): return rep.upper()
     if core[0].isupper(): return rep[0].upper() + rep[1:]
     return rep
 
-def mishear_phrase(text, x):
+def mishear_phrase(text, x, seed=''):
     """Words keep their punctuation; `prev` (context for the choice) runs across the phrase."""
     out, prev, run = [], '', ''
     for ch in text + '\0':
         if ch != '\0' and is_word_char(ch):
             run += ch; continue
         if run:
-            out.append(mishear_word(run, x, prev)); prev = run.lower().replace('’', "'"); run = ''
+            out.append(mishear_word(run, x, prev, seed)); prev = run.lower().replace('’', "'"); run = ''
         if ch != '\0': out.append(ch)
     return ''.join(out)
 
@@ -145,6 +155,13 @@ VECTORS = [
     ("I don’t know what happened, but THERE was a dog.", [0.6, 1.0]),
 ]
 
+SEEDED = [
+    ("I think we should go to the store and buy some bread before it gets too late.", 0.5, "42"),
+    ("I think we should go to the store and buy some bread before it gets too late.", 0.5, "banana"),
+    ("I think we should go to the store and buy some bread before it gets too late.", 1.0, "banana"),
+    ("Welcome back to the channel. Today we're going to talk about coffee.", 0.6, "🎲 7"),
+]
+
 BACKWARDS = ["cat", "dog", "Dog", "the", "know", "money", "Welcome", "coffee", "nothing", "Xyzzy", "I"]
 
 if __name__ == '__main__':
@@ -152,6 +169,10 @@ if __name__ == '__main__':
         for text, levels in VECTORS:
             for x in levels:
                 print(repr((text, x, mishear_phrase(text, x))))
+        sys.exit()
+    if '--seeded' in sys.argv:
+        for text, x, seed in SEEDED:
+            print(repr((text, x, seed, mishear_phrase(text, x, seed))))
         sys.exit()
     if '--backwards' in sys.argv:
         for w in BACKWARDS:

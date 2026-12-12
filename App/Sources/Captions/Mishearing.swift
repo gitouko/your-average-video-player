@@ -4,9 +4,11 @@ import Foundation
 /// inaccuracy of x, about that share of caption words is replaced with a sound-alike from a
 /// pronunciation dictionary: a homophone ("there" -> "their"), a word one sound away ("store" ->
 /// "stall"), or two words that run together ("selfish" -> "sell fish"). Choices are deterministic
-/// (a hash of the word and the word before it), so a phrase reads the same every time it is
-/// shown, raising the inaccuracy only adds mishearings, and growing word-by-word captions don't
-/// flicker. Measured on speech-like text: 25 % -> 75 % of words right, 50 % -> 48 %, 75 % -> 18 %.
+/// (a hash of the seed, the word and the word before it), so a phrase reads the same every time
+/// it is shown, raising the inaccuracy only adds mishearings, and growing word-by-word captions
+/// don't flicker. Each seed mishears different words and has its own favourite sound-alikes (it
+/// nudges every candidate's score by up to 0.4); no seed is the original behaviour. Measured on
+/// speech-like text over 12 seeds: 25 % -> about 71 % of words right, 50 % -> 42 %, 75 % -> 17 %.
 /// `Scripts/build-mishearing-lexicon.py` builds the word list; `docs/mishearing-reference.py` is
 /// the reference implementation the unit tests compare against.
 final class Mishearing: @unchecked Sendable {
@@ -53,12 +55,12 @@ final class Mishearing: @unchecked Sendable {
     }
 
     /// Applies caption inaccuracy (0...1) to a phrase, keeping punctuation and capitals.
-    func phrase(_ text: String, inaccuracy x: Double) -> String {
+    func phrase(_ text: String, inaccuracy x: Double, seed: String = "") -> String {
         guard x > 0, let lexicon = lock.withLock({ lexicon }) else { return text }
         var out = "", run = "", previous = ""
         func flush() {
             guard !run.isEmpty else { return }
-            out += lexicon.mishear(run, inaccuracy: x, previous: previous)
+            out += lexicon.mishear(run, inaccuracy: x, previous: previous, seed: seed)
             previous = Lexicon.key(run)
             run = ""
         }
@@ -99,8 +101,10 @@ final class Lexicon: @unchecked Sendable {
     private let dele: [[UInt8]: [Int]]   // pronunciation with one phone deleted
     private let subCost: [[Double]]
     private let indelCost: [Double]
+    private static let seedJitter = 0.4
     private let lock = NSLock()
-    private var cache: [String: [String]] = [:]
+    private var cache: [String: [(score: Double, word: String)]] = [:]
+    private var seededCache: [String: [String]] = [:]
     private var backwardsCache: [String: String] = [:]
 
     static func load() throws -> Lexicon {
@@ -161,20 +165,34 @@ final class Lexicon: @unchecked Sendable {
     /// Lookup key: lower case with a plain apostrophe.
     static func key(_ word: String) -> String { word.lowercased().replacingOccurrences(of: "’", with: "'") }
 
-    func mishear(_ word: String, inaccuracy x: Double, previous: String) -> String {
+    func mishear(_ word: String, inaccuracy x: Double, previous: String, seed: String = "") -> String {
         let key = Self.key(word)
-        guard x > 0, Self.unit("pick|\(previous)|\(key)") < x, index[key] != nil else { return word }
-        let options = candidates(key)
+        let prefix = seed.isEmpty ? "" : seed + "#"
+        guard x > 0, Self.unit(prefix + "pick|\(previous)|\(key)") < x, index[key] != nil else { return word }
+        let options = candidates(key, seed: seed)
         guard !options.isEmpty else { return word }
         let pool = max(1, Int(1 + x * 4))
-        let replacement = options[Int(Self.unit("which|\(previous)|\(key)") * Double(min(pool, options.count)))]
+        let replacement = options[Int(Self.unit(prefix + "which|\(previous)|\(key)") * Double(min(pool, options.count)))]
         if word.count > 1 && word == word.uppercased() { return replacement.uppercased() }
         if word.first?.isUppercase == true { return replacement.prefix(1).uppercased() + replacement.dropFirst() }
         return replacement
     }
 
-    /// Sound-alikes of `word`, best first.
-    func candidates(_ word: String) -> [String] {
+    /// Sound-alikes of `word`, best first; a seed reorders them by up to `seedJitter`.
+    func candidates(_ word: String, seed: String = "") -> [String] {
+        let base = scored(word)
+        if seed.isEmpty { return base.map(\.word) }
+        let cacheKey = seed + "\u{1F}" + word
+        if let cached = lock.withLock({ seededCache[cacheKey] }) { return cached }
+        let result = base.map { (score: $0.score + Self.seedJitter * Self.unit("rank|\(seed)|\(word)|\($0.word)"), word: $0.word) }
+            .sorted { $0.score != $1.score ? $0.score < $1.score : $0.word < $1.word }
+            .map(\.word)
+        lock.withLock { seededCache[cacheKey] = result }
+        return result
+    }
+
+    /// Sound-alikes of `word` with their scores, best first (independent of the seed).
+    private func scored(_ word: String) -> [(score: Double, word: String)] {
         if let cached = lock.withLock({ cache[word] }) { return cached }
         guard let wi = index[word] else { return [] }
         let p = phones[wi]
@@ -200,7 +218,7 @@ final class Lexicon: @unchecked Sendable {
             let rank = Double(parts.reduce(0) { $0 + (index[String($1)] ?? 0) }) / Double(parts.count)
             return (c + 0.3 * rank / 20000, w)
         }
-        let result = scored.sorted { $0.score != $1.score ? $0.score < $1.score : $0.word < $1.word }.map(\.word)
+        let result = scored.sorted { $0.score != $1.score ? $0.score < $1.score : $0.word < $1.word }
         lock.withLock { cache[word] = result }
         return result
     }

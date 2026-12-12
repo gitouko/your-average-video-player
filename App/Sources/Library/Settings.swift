@@ -134,6 +134,7 @@ struct AppSettings: Codable, Equatable {
     var captionMode = CaptionMode.wordByWord
     var captionInaccuracy: Double = 0 // 0...1
     var captionEffects = true // speed, pitch, freezes and reverse also make captions mishear
+    var captionSeed = "" // each seed mishears its own words; empty: the default choices
     var captionStyle = CaptionStyle()
 
     var recordingAudioFormat = RecordingAudioFormat.m4a
@@ -157,6 +158,7 @@ struct AppSettings: Codable, Equatable {
         captionMode = value(.captionMode, d.captionMode)
         captionInaccuracy = value(.captionInaccuracy, d.captionInaccuracy)
         captionEffects = value(.captionEffects, d.captionEffects)
+        captionSeed = value(.captionSeed, d.captionSeed)
         captionStyle = value(.captionStyle, d.captionStyle)
         recordingAudioFormat = value(.recordingAudioFormat, d.recordingAudioFormat)
         recordCaptions = value(.recordCaptions, d.recordCaptions)
@@ -172,7 +174,16 @@ struct AppSettings: Codable, Equatable {
         captionInaccuracy = captionInaccuracy.isFinite ? (captionInaccuracy * 100).rounded().clamped(to: 0...100) / 100 : 0
         waveformSpan = waveformSpan.isFinite ? waveformSpan.clamped(to: 0.5...120) : 8
         captionStyle.validate()
+        if captionSeed.count > CaptionSeed.maxLength { captionSeed = String(captionSeed.prefix(CaptionSeed.maxLength)) }
     }
+
+    /// The seed as used for mishearing (surrounding spaces don't count).
+    var effectiveCaptionSeed: String { captionSeed.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+enum CaptionSeed {
+    static let maxLength = 40
+    static func random() -> String { String(Int.random(in: 100_000...999_999)) }
 }
 
 /// Loads and saves settings in UserDefaults.

@@ -578,7 +578,8 @@ final class PlayerController {
                                                    enabled: settings.captionEffects)
         let blocks = CaptionTimeline.blocks(transcriber.transcript, at: position, reverse: captionEffects.reverse,
                                             mode: settings.captionMode, persistence: settings.captionStyle.persistence,
-                                            backwards: settings.captionEffects, inaccuracy: inaccuracy)
+                                            backwards: settings.captionEffects, inaccuracy: inaccuracy,
+                                            seed: settings.effectiveCaptionSeed)
         if blocks != captionBlocks { captionBlocks = blocks }
     }
 
@@ -824,7 +825,7 @@ final class PlayerController {
         // Caption changes show at once (otherwise at the next display tick).
         if settings.captionMode != old.captionMode || settings.captionStyle.persistence != old.captionStyle.persistence
             || settings.captionsEnabled != old.captionsEnabled || settings.captionInaccuracy != old.captionInaccuracy
-            || settings.captionEffects != old.captionEffects {
+            || settings.captionEffects != old.captionEffects || settings.captionSeed != old.captionSeed {
             composeCaptions(at: clock.position, semitones: effectiveSemitones)
         }
     }

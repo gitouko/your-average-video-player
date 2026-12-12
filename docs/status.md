@@ -8,6 +8,7 @@ Updated 2026-12-12.
 2. Caption settings apply in one tap and show on the live video (D11).
 3. Caption inaccuracy mishears words as sound-alikes, rebuilt for Apple's recogniser (D12).
 4. Captions are transcribed ahead of playback and shown exactly when each word is heard (D13); the owner found live captions 2–4 s late. Speed, pitch, freezes and reverse act on captions through "Effects make captions mishear".
+5. A seed (typed, or random from the dice) gives each run its own mishearings (D14). The owner confirmed captions now show instantly.
 
 **Repository:** github.com/gitouko/your-average-video-player (public). `main` holds 1.0.0 as merged by the owner; merging #2 is the owner's decision.
 
@@ -36,7 +37,7 @@ These need the phone (Apple's recogniser doesn't run on GitHub's virtual Macs):
 
 Accepted 2026-12-11: Signalsmith Stretch and Linear with the freeze patch; Audiobus dropped from 1.0.0; test device iPhone 16 Pro on iOS 27.2; build repository `gitouko/your-average-video-player`. PocketSphinx was also accepted then and has since been replaced.
 
-Accepted 2026-12-12: Apple's on-device speech recognition for captions, minimum iOS 26 (D10); caption settings in one tap, applied instantly (D11); caption inaccuracy rebuilt as word mishearing for Apple's recogniser (D12); captions transcribed ahead of playback, with effects acting on captions (D13).
+Accepted 2026-12-12: Apple's on-device speech recognition for captions, minimum iOS 26 (D10); caption settings in one tap, applied instantly (D11); caption inaccuracy rebuilt as word mishearing for Apple's recogniser (D12); captions transcribed ahead of playback, with effects acting on captions (D13); seeded mishearing (D14).
 
 Defaults open to change (see `decisions.md`): low-latency stretcher configuration (30 ms output latency), Varispeed freeze holds the last moving pitch, captions shown unfiltered, audio session only when something is audible.
 

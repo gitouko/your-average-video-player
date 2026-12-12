@@ -34,7 +34,7 @@ For the first install on the iPhone 16 Pro (iOS 27.2). About 30–40 minutes. Us
 18. Play at 1×: each word appears as it is spoken, with no delay. Try both styles (word by word / whole phrases).
 19. Jump far ahead right after opening: captions appear there within a few seconds. Reopen the file later: captions are there immediately.
 20. Effects on (Settings → Captions): at 0.5× or 2×, or with pitch ±12, more words turn into sound-alikes; freeze on a word and watch it drift; play in reverse and the words show what they sound like backwards. Scrub back and forth: captions follow your finger.
-21. Caption inaccuracy 0 % → 100 %: captions change at once; the **audio must not change**.
+21. Caption inaccuracy 0 % → 100 %: captions change at once; the **audio must not change**. Type a seed, or tap the dice: the misheard words change at once, and the same seed always gives the same captions.
 22. Settings → Captions → **Check caption accuracy**: the 0 % line is the recogniser's accuracy (target 80–90 % or better).
 23. Open Settings while a video plays: it opens at half height with the video still visible; each caption option is a single tap and shows at once.
 

@@ -115,7 +115,7 @@ enum CaptionAccuracy {
     /// `progress` gets a fraction and a status line (any thread).
     /// Transcribes each clip once, then applies each inaccuracy level to the transcript exactly as
     /// live captions do.
-    static func run(progress: @escaping @Sendable (Double, String) -> Void) async throws -> [Result] {
+    static func run(seed: String, progress: @escaping @Sendable (Double, String) -> Void) async throws -> [Result] {
         let locale = try await SpeechSetup.prepare { progress(0, $0) }
         try Mishearing.shared.loadNow()
         var heard: [(reference: [String], text: String)] = []
@@ -129,7 +129,7 @@ enum CaptionAccuracy {
         let words = Double(heard.reduce(0) { $0 + $1.reference.count })
         let results = levels.map { level in
             let errors = heard.reduce(0) { total, clip in
-                total + editDistance(clip.reference, normalizedWords(Mishearing.shared.phrase(clip.text, inaccuracy: level)))
+                total + editDistance(clip.reference, normalizedWords(Mishearing.shared.phrase(clip.text, inaccuracy: level, seed: seed)))
             }
             return Result(inaccuracy: level, wordsRight: max(0, 1 - Double(errors) / max(words, 1)))
         }

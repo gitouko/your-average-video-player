@@ -122,7 +122,7 @@ enum TranscriptStore {
 /// soundtrack after it was last heard.
 enum CaptionTimeline {
     static func blocks(_ transcript: Transcript, at time: Double, reverse: Bool, mode: CaptionMode,
-                       persistence: Double, backwards: Bool, inaccuracy: Double) -> [String] {
+                       persistence: Double, backwards: Bool, inaccuracy: Double, seed: String = "") -> [String] {
         let phrases = transcript.phrases
         var out: [[String]] = []
         if !reverse {
@@ -146,7 +146,7 @@ enum CaptionTimeline {
         }
         return out.filter { !$0.isEmpty }.map { words in
             let phrase = words.joined(separator: " ")
-            return inaccuracy > 0 ? Mishearing.shared.phrase(phrase, inaccuracy: inaccuracy) : phrase
+            return inaccuracy > 0 ? Mishearing.shared.phrase(phrase, inaccuracy: inaccuracy, seed: seed) : phrase
         }
     }
 

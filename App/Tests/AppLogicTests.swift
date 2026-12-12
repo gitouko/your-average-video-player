@@ -356,6 +356,31 @@ final class MishearingTests: XCTestCase {
         }
     }
 
+    /// `python3 docs/mishearing-reference.py --seeded`.
+    func testSeedsMatchReference() {
+        let vectors: [(String, Double, String, String)] = [
+            ("I think we should go to the store and buy some bread before it gets too late.", 0.5, "42", "I think we showed guy to the sore earned by some bread before ate guess too light."),
+            ("I think we should go to the store and buy some bread before it gets too late.", 0.5, "banana", "A sync oui should gay due the stall and bae son bread be for it goats too late."),
+            ("I think we should go to the store and buy some bread before it gets too late.", 1.0, "banana", "Awe things whoa hood tow thai tho stall earned bay seem bred be for eight goats due lay."),
+            ("Welcome back to the channel. Today we're going to talk about coffee.", 0.6, "🎲 7", "Well come pack to though jan all. Today we're going to tech bout coffee."),
+        ]
+        for (text, x, seed, expected) in vectors {
+            XCTAssertEqual(Mishearing.shared.phrase(text, inaccuracy: x, seed: seed), expected, "\(seed) \(Int(x * 100))%")
+        }
+    }
+
+    func testEachSeedMishearsItsOwnWay() {
+        let text = "Welcome back to the channel. Today we're going to talk about how to make the perfect cup of coffee at home."
+        XCTAssertEqual(Mishearing.shared.phrase(text, inaccuracy: 0.6, seed: ""), Mishearing.shared.phrase(text, inaccuracy: 0.6))
+        let outputs = Set(["", "1", "2", "abc", "banana"].map { Mishearing.shared.phrase(text, inaccuracy: 0.6, seed: $0) })
+        XCTAssertEqual(outputs.count, 5)
+        XCTAssertEqual(Mishearing.shared.phrase(text, inaccuracy: 0.6, seed: "abc"), Mishearing.shared.phrase(text, inaccuracy: 0.6, seed: "abc"))
+        XCTAssertEqual(Mishearing.shared.phrase(text, inaccuracy: 0, seed: "abc"), text)
+        var settings = AppSettings()
+        settings.captionSeed = "  abc \n"
+        XCTAssertEqual(settings.effectiveCaptionSeed, "abc")
+    }
+
     func testZeroInaccuracyChangesNothing() {
         let text = "I think we should go to the store and buy some bread."
         XCTAssertEqual(Mishearing.shared.phrase(text, inaccuracy: 0), text)

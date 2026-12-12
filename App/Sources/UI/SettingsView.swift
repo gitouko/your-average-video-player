@@ -35,12 +35,31 @@ struct SettingsView: View {
                     Slider(value: $controller.settings.captionInaccuracy, in: 0...1, step: 0.01)
                         .accessibilityValue("\(Int((controller.settings.captionInaccuracy * 100).rounded())) percent")
                 }
+                HStack {
+                    Text("Seed")
+                    TextField("None", text: $controller.settings.captionSeed)
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .foregroundStyle(Theme.secondaryInk)
+                        .onChange(of: controller.settings.captionSeed) { _, value in
+                            if value.count > CaptionSeed.maxLength { controller.settings.captionSeed = String(value.prefix(CaptionSeed.maxLength)) }
+                        }
+                    Button {
+                        controller.settings.captionSeed = CaptionSeed.random()
+                    } label: {
+                        Image(systemName: "dice")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Random seed")
+                }
                 Toggle("Effects make captions mishear", isOn: $controller.settings.captionEffects)
                 accuracyRows
             } header: {
                 Text("Captions")
             } footer: {
-                Text("When a file opens, Apple's speech recognition on this iPhone transcribes it ahead of playback, so each word shows the moment it's heard, at any speed, scrubbing or in reverse. Caption inaccuracy turns that share of words into sound-alikes (\u{201C}there\u{201D} as \u{201C}their\u{201D}, \u{201C}selfish\u{201D} as \u{201C}sell fish\u{201D}). With effects on, bending the speed or pitch adds more, a freeze makes the held words drift, and reverse shows what the words sound like backwards. What you hear and record is unchanged.")
+                Text("When a file opens, Apple's speech recognition on this iPhone transcribes it ahead of playback, so each word shows the moment it's heard, at any speed, scrubbing or in reverse. Caption inaccuracy turns that share of words into sound-alikes (\u{201C}there\u{201D} as \u{201C}their\u{201D}, \u{201C}selfish\u{201D} as \u{201C}sell fish\u{201D}); each seed picks its own words and sound-alikes, and the dice picks a random seed. With effects on, bending the speed or pitch adds more, a freeze makes the held words drift, and reverse shows what the words sound like backwards. What you hear and record is unchanged.")
             }
 
             Section("Caption appearance") {
@@ -277,7 +296,7 @@ final class CaptionAccuracyCheck {
         controller.setAccuracyCheckRunning(true) // live captions pause so the check has the recogniser
         Task {
             do {
-                results = try await CaptionAccuracy.run { fraction, text in
+                results = try await CaptionAccuracy.run(seed: controller.settings.effectiveCaptionSeed) { fraction, text in
                     Task { @MainActor in
                         guard self.isRunning else { return }
                         self.status = "\(text) \(Int((fraction * 100).rounded()))%"
