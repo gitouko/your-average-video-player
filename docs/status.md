@@ -17,7 +17,7 @@ Updated 2026-12-12.
 |---|---|---|
 | C++ core: playback engine, freeze, LiveScrub, loops, Varispeed, limiter, timeline, spectrum, recording tap, speech reader, export | 40 tests on Linux in CI, also under AddressSanitizer + UBSan; cross-thread suites under ThreadSanitizer | All pass |
 | Swift app compiles for the simulator and for devices | CI, Xcode 27 on macOS 27 | Builds with no compiler warnings |
-| App logic: caption timing from transcripts (forwards, reverse, phrases), transcript coverage and merging, recogniser word timing, effects, mishearing and backwards words (against the reference implementation), word error rate, settings, presets, saved per-file state, formatting, recording | 32 Swift unit tests in the iPhone simulator | See the CI run on #2 |
+| App logic: caption timing from transcripts (forwards, reverse, phrases), transcript coverage and merging, recogniser word timing, effects, mishearing and backwards words (against the reference implementation), word error rate, settings, presets, saved per-file state, formatting, recording | 32 Swift unit tests in the iPhone simulator | All pass, no compiler warnings |
 | App bundle | CI check before packaging | arm64; minimum iOS 26.0; Speech framework linked; speech recognition usage text present; accuracy-check clips and caption word list present |
 | 1.0.0 on the owner's iPhone | Owner's device test, 2026-12-12 | Works, apart from the two issues above |
 
