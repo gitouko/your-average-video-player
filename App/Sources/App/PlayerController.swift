@@ -55,6 +55,8 @@ final class PlayerController {
     @ObservationIgnored private var decodeJob: AudioDecodeJob?
     @ObservationIgnored private var displayLink: CADisplayLink?
     @ObservationIgnored private var backgroundTimer: Timer?
+    @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var lastEndedCount: UInt32 = 0
     @ObservationIgnored private var lastUIUpdate: Double = 0
     @ObservationIgnored private var lastCaptionPoll: Double = 0
@@ -117,7 +119,6 @@ final class PlayerController {
             guard let self, !self.settings.captionsEnabled else { return }
             self.core.releaseCaptions()
         })
-        audio.start()
         startDisplayLink()
         if settings.captionsEnabled { enableCaptions() }
     }
@@ -330,9 +331,10 @@ final class PlayerController {
         if !isPlaying, speed > 0, clock.position >= duration - 0.05 { seek(to: loopEnabled ? (loopStart ?? 0) : 0) }
         if !isPlaying, speed < 0, clock.position <= 0.05 { seek(to: loopEnabled ? (loopEnd ?? duration) : duration) }
         isPlaying.toggle()
-        if isPlaying && !audio.isRunning { audio.start() }
+        if isPlaying { audio.start() }
         core.setPlaying(isPlaying)
         clock.isPlaying = isPlaying
+        if isPlaying, inBackground { scheduleBackgroundTicks() } // after setPlaying, or the first tick idles
         updateNowPlaying(force: true)
         markDirty()
     }
@@ -392,6 +394,7 @@ final class PlayerController {
 
     func beginScrub(at seconds: Double) {
         guard source != nil else { return }
+        audio.start()
         clock.isScrubbing = true
         core.scrub(active: true, to: seconds.clamped(to: 0...duration))
     }
@@ -531,11 +534,10 @@ final class PlayerController {
         }
         captionStatus = .loading
         let core = self.core
-        let intensity = settings.captionInaccuracy
+        core.setCaptionInaccuracy(settings.captionInaccuracy) // the core applies it once the models are loaded
         Task.detached(priority: .utility) {
             do {
                 try core.enableCaptions(modelDirectory: models)
-                core.setCaptionInaccuracy(intensity)
                 await MainActor.run { self.captionStatus = self.settings.captionsEnabled ? .on : .off }
             } catch {
                 await MainActor.run { self.captionStatus = .failed(error.localizedDescription) }
@@ -558,6 +560,7 @@ final class PlayerController {
         let kind: SessionRecorder.Kind = wantsVideo && canRecordVideo ? .video(includeCaptions: settings.recordCaptions) : .audio(settings.recordingAudioFormat)
         do {
             let videoInfo = info.map { (size: $0.displaySize, transform: $0.videoTransform) }
+            audio.start() // the recording is fed by the output render, so it has to run
             try recorder.start(kind: kind, title: title, video: videoInfo)
             recording = .recording(kind, started: Date())
             recordingElapsed = 0
@@ -681,6 +684,10 @@ final class PlayerController {
         }
         updateNowPlaying(force: false)
         if stateDirty, now - lastSave > 2 { saveState() }
+        if inBackground, !status.playing, !recording.isActive {
+            idleInBackground()
+            return
+        }
 
         // Save power when nothing moves.
         let busy = status.playing || status.scrubbing || recording.isActive
@@ -694,27 +701,49 @@ final class PlayerController {
     // MARK: - Lifecycle
 
     func enteredBackground() {
+        inBackground = true
         video.isActive = false
         displayLink?.isPaused = true
         if case .recording(.video(_), _) = recording { stopRecording() } // video recordings end with the picture
         saveState()
-        backgroundTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+        scheduleBackgroundTicks()
     }
 
     func enteredForeground() {
+        inBackground = false
         backgroundTimer?.invalidate()
         backgroundTimer = nil
         video.isActive = true
         displayLink?.isPaused = false
-        if !audio.isRunning { audio.start() }
+    }
+
+    /// Slow ticks keep Now Playing, loop ends and saving going while audio plays in the background.
+    private func scheduleBackgroundTicks() {
+        guard backgroundTimer == nil else { return }
+        backgroundTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+        tick()
+    }
+
+    /// In the background with nothing playing or recording, release the audio session so iOS can
+    /// suspend the app instead of keeping it alive rendering silence.
+    private func idleInBackground() {
+        backgroundTimer?.invalidate()
+        backgroundTimer = nil
+        if stateDirty { saveState() }
+        audio.stop()
     }
 
     private func handleAudioEvent(_ event: AudioOutput.Event) {
         switch event {
-        case .interruptionBegan, .outputDeviceRemoved:
+        case .interruptionBegan:
+            resumeAfterInterruption = isPlaying
+            pause()
+        case .outputDeviceRemoved:
             pause()
         case let .interruptionEnded(shouldResume):
-            if shouldResume, current != nil { togglePlay() }
+            // Resume only what the interruption stopped, never something the user had paused.
+            if shouldResume, resumeAfterInterruption, current != nil, !isPlaying { togglePlay() }
+            resumeAfterInterruption = false
         case let .failed(message):
             show(.error, message)
         }

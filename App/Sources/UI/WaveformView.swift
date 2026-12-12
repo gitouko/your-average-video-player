@@ -156,7 +156,7 @@ final class WaveformCanvas: UIView {
         drawColumns(ctx, rect: d, mins: mins, maxs: maxs, count: columns, splitX: d.width / 2)
 
         // Time ticks.
-        let tickStep = WaveformCanvas.tickStep(for: span)
+        let tickStep = Format.tickStep(for: span)
         let font = UIFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Theme.waveformUI]
         var t = (start / tickStep).rounded(.up) * tickStep
@@ -206,11 +206,6 @@ final class WaveformCanvas: UIView {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         Theme.hairlineUI.setFill()
         ctx.fill(CGRect(x: 0, y: bounds.midY, width: bounds.width, height: 1))
-    }
-
-    static func tickStep(for span: Double) -> Double {
-        for step in [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200] where span / step <= 8 { return step }
-        return 1800
     }
 
     // MARK: Gestures

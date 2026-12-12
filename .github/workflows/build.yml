@@ -19,8 +19,10 @@ jobs:
         shell: bash # -eo pipefail: a failing command fails the step even when piped
     steps:
       - uses: actions/checkout@v4
-      - name: Build and test the C++ core with sanitizers
+      - name: Build and test the C++ core (AddressSanitizer, UBSan)
         run: Scripts/test-core.sh --sanitize
+      - name: Cross-thread tests (ThreadSanitizer)
+        run: Scripts/test-core.sh --tsan
 
   ios:
     name: iOS build, tests and unsigned IPA
@@ -41,14 +43,21 @@ jobs:
       - name: Unit tests (simulator)
         run: |
           sim=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          mkdir -p build
           xcodebuild test -project App/YourAverageVideoPlayer.xcodeproj -scheme YourAverageVideoPlayer \
-            -destination "id=$sim" -resultBundlePath build/TestResults.xcresult | tail -n 60
+            -destination "id=$sim" -resultBundlePath build/TestResults.xcresult 2>&1 | tee build/test.log | tail -n 60
       - name: Device build (unsigned)
         run: |
           xcodebuild build -project App/YourAverageVideoPlayer.xcodeproj -scheme YourAverageVideoPlayer \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 40
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee build/device-build.log | tail -n 40
+      - name: Compiler warnings
+        if: always()
+        run: |
+          { echo "### Compiler warnings"; echo '```'
+            grep -h -E "^/.*: warning: " build/*.log 2>/dev/null | sed "s|$GITHUB_WORKSPACE/||" | sort -u || true
+            echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package IPA
         run: Scripts/package-ipa.sh build/DerivedData/Build/Products/Release-iphoneos/YourAverageVideoPlayer.app build/YourAverageVideoPlayer.ipa
       - uses: actions/upload-artifact@v4
@@ -60,5 +69,7 @@ jobs:
         if: failure()
         with:
           name: test-results
-          path: build/TestResults.xcresult
+          path: |
+            build/TestResults.xcresult
+            build/*.log
           retention-days: 7

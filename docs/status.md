@@ -2,24 +2,52 @@
 
 Updated 2026-12-11.
 
-**Phase:** Milestone A (feasibility). No application source yet.
-**Repository:** local only (`main`), not pushed anywhere. Probe dependencies are fetched by `probes/fetch_deps.sh` and are not committed.
+**Version:** 1.0.0, feature-complete in code; **not yet run on a device**.
+**Repository:** github.com/gitouko/your-average-video-player (public). Work is on branch `app-v1`, draft pull request #1 into `main`. Merging is the owner's decision.
 
-## Done (executed and measured on x86-64 Linux)
+## Verified
 
-- Reference inventory of AudioStretch from official listings (`reference-inventory.md`).
-- Traversal-driven playback core prototype; latency, tracking, pitch, CPU, freeze, Varispeed measured (`feasibility-milestone-a.md` §2).
-- Signalsmith Stretch freeze defect found, patched and verified (`probes/patches/`).
-- PocketSphinx 5.1.1 recognising processed audio; manipulation effects, five recognition-only degradation methods calibrated, endpointer streaming behaviour (§3–4).
+| What | How | Result |
+|---|---|---|
+| C++ core: playback engine, freeze, LiveScrub, loops, Varispeed, limiter, timeline, spectrum, recording tap, captions worker, export | 45 tests on Linux in CI, also under AddressSanitizer + UBSan; ThreadSanitizer locally | All pass |
+| Caption accuracy (LibriVox sample from PocketSphinx's test data) | Core test | Word error rate 0.37 at 0 % caption inaccuracy, 0.92 at 100 %, while still producing 94 % as many words as were spoken (captions don't go blank) |
+| Swift app compiles for the simulator and for devices | CI, Xcode 27 on macOS 27 | Builds; 18 unit tests pass in the iPhone simulator |
+| Unsigned IPA is produced | CI artifact `YourAverageVideoPlayer-unsigned-ipa` | Produced; not yet installed anywhere |
 
-## Waiting on the owner
+The unit tests cover app logic (caption layout, settings and preset validation, saved per-file state, formatting, recording sizes and names) and the Swift–C++ bridge (render, export length, error reporting). They do not drive the interface.
 
-See `feasibility-milestone-a.md` §6 for the full list: dependency approval (PocketSphinx + models, Signalsmith Stretch/Linear with local patch), GitHub repository and CI, Apple ID/AltStore path, test devices, stretcher configuration, Varispeed freeze behaviour, caption profanity handling, Audiobus scope.
+## Implemented but not yet verified on a device
 
-## Not verified anywhere yet
+All of the following run only on iOS and have been compiled, not exercised:
 
-iOS compilation and packaging; AVFoundation decoding, video presentation and A/V sync; AVAssetWriter recording; device CPU/thermal/latency; background audio; Bluetooth latency; AltStore install of a CI-built IPA; Audiobus.
+- Audio output (AVAudioEngine), audio-session handling, interruptions, route changes, background playback and lock-screen controls.
+- Decoding of imported files into the audio cache, including progressive playback during decoding and 2-hour limit enforcement.
+- Video presentation synchronised to the audio clock, seek-chasing during scrubbing and reverse.
+- LiveScrub feel and latency, the 50 ms target, CPU and thermal load (desktop measurement: about 1 % of one core for the stretcher).
+- Live captions on device (model load time, CPU use, memory).
+- Session recording (M4A/WAV, MP4 with optional burned-in captions) and audio export.
+- Import from Files, Photos, the camera and the Music library; opening files from other apps.
+- Layout on iPhone and iPad, light/dark/system themes, Dynamic Type (text scales; waveform ruler labels and transport icons have fixed sizes), VoiceOver labels on controls.
+- Installing the IPA with AltStore Classic and refreshing it.
 
-## Next concrete action
+## Owner decisions recorded
 
-After approvals: create the private repository and the smallest SwiftUI app that links the patched stretcher through a C++ bridging target, plays a bundled file through `AVAudioSourceNode` with the traversal core, and builds an unsigned IPA on a GitHub macOS runner. Install it with AltStore and measure CPU and latency on the owner's device. That is the first point where device behaviour becomes evidence.
+Accepted on 2026-12-11: PocketSphinx with the English models; Signalsmith Stretch and Linear with the freeze patch; Audiobus dropped from 1.0.0; test device iPhone 16 Pro on iOS 27.2; build repository `gitouko/your-average-video-player`.
+
+Taken as defaults and open to change (see `decisions.md`): low-latency stretcher configuration (30 ms output latency), Varispeed freeze holds the last moving pitch, captions shown unfiltered, the caption-inaccuracy method and curve.
+
+## Known limitations
+
+- **Caption quality** is that of a small statistical recogniser: about one word in three is wrong on clear read speech before any manipulation, and more on music, noise, accents or overlapping speakers. English only.
+- **Large downward pitch shifts** are less exact: within 17 cents down to −12 semitones, up to about 50 cents at −24 and −36 on pure tones, and up to 155 cents and audibly smeared when combined with slow speeds such as 0.25× (Milestone A, `feasibility-milestone-a.md` §2.5). Upward shifts are within 5 cents. This comes from the spectral method.
+- **Bluetooth headphones** add their own delay (typically a few hundred milliseconds) that no app can remove; LiveScrub and the video stay in sync with what you hear, but the hand-to-ear delay grows.
+- **Video export** with the processed soundtrack is not in 1.0.0; session recording covers live capture. Formant control is also deferred.
+- **Protected media** (DRM) can't be opened, by design. Music-library songs must be downloaded and DRM-free.
+- **Media longer than 2 hours** is refused. The audio cache uses about 690 MB per hour of stereo media and is cleared from Settings.
+- **AltStore with a free Apple ID**: the app must be refreshed every 7 days, and at most 3 sideloaded apps can be active.
+
+## Next
+
+1. Install the CI-built IPA on the iPhone 16 Pro with AltStore and run the device checklist in `device-test-plan.md`.
+2. Fix what the device shows, re-run CI, repeat.
+3. When the owner accepts the device results: merge PR #1, tag `v1.0.0`, attach the IPA to a GitHub release (needs the owner's go-ahead).

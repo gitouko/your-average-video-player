@@ -17,7 +17,12 @@ final class AudioOutput {
     private var engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
     private var observers: [NSObjectProtocol] = []
-    private(set) var isRunning = false
+    /// Whether the app wants sound. The session is only taken when something audible starts
+    /// (play, scrub, record), so opening the app or a file does not stop other apps' audio.
+    private var wanted = false
+
+    /// True while the engine renders. The system stops it on interruptions and resets.
+    var isRunning: Bool { engine.isRunning }
 
     /// Seconds per mach host-time tick.
     static let secondsPerHostTick: Double = {
@@ -53,7 +58,10 @@ final class AudioOutput {
         engine.stop()
     }
 
+    /// Takes the audio session and starts rendering. Cheap when already running.
     func start() {
+        wanted = true
+        guard !engine.isRunning else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [])
@@ -61,20 +69,21 @@ final class AudioOutput {
             try? session.setPreferredIOBufferDuration(0.005)
             try session.setActive(true)
             if sourceNode == nil { attachSourceNode() }
-            if !engine.isRunning {
-                engine.prepare()
-                try engine.start()
-            }
-            isRunning = true
+            engine.prepare()
+            try engine.start()
         } catch {
-            isRunning = false
+            wanted = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             onEvent?(.failed("Audio output could not start: \(error.localizedDescription)"))
         }
     }
 
+    /// Stops rendering and gives the audio session back so other apps can resume and iOS can
+    /// suspend this one in the background.
     func stop() {
-        engine.pause()
-        isRunning = false
+        wanted = false
+        if engine.isRunning { engine.stop() }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     /// Output latency of the device route in seconds (speaker, wired, Bluetooth...).
@@ -102,7 +111,7 @@ final class AudioOutput {
     }
 
     private func restartEngine() {
-        guard isRunning else { return }
+        guard wanted, !engine.isRunning else { return }
         do {
             engine.prepare()
             try engine.start()
@@ -116,7 +125,7 @@ final class AudioOutput {
         if let node = sourceNode { engine.detach(node) }
         sourceNode = nil
         engine = AVAudioEngine()
-        if isRunning { start() }
+        if wanted { start() }
     }
 
     private func handleInterruption(_ note: Notification) {
@@ -124,10 +133,11 @@ final class AudioOutput {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
+            wanted = false // the system has stopped the engine; don't restart it on route changes meanwhile
             onEvent?(.interruptionBegan)
         case .ended:
+            // The engine stays stopped; `start()` re-activates the session when sound is next needed.
             let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
-            restartEngine()
             onEvent?(.interruptionEnded(shouldResume: options.contains(.shouldResume)))
         @unknown default:
             break

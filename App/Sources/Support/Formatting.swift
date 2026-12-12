@@ -1,6 +1,12 @@
 import Foundation
 
 enum Format {
+    /// Spacing of time-ruler ticks so that about eight fit in `span` seconds.
+    static func tickStep(for span: Double) -> Double {
+        for step in [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200] where span / step <= 8 { return step }
+        return 1800
+    }
+
     /// 1:02:03.4 / 2:03.4 / 0:03.4
     static func time(_ seconds: Double, tenths: Bool = true) -> String {
         guard seconds.isFinite else { return "--:--" }

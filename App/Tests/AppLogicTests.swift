@@ -107,9 +107,9 @@ final class FormattingTests: XCTestCase {
     }
 
     func testWaveformTickSteps() {
-        XCTAssertEqual(WaveformCanvas.tickStep(for: 0.5), 0.1)
-        XCTAssertEqual(WaveformCanvas.tickStep(for: 8), 1)
-        XCTAssertEqual(WaveformCanvas.tickStep(for: 3600), 600)
+        XCTAssertEqual(Format.tickStep(for: 0.5), 0.1)
+        XCTAssertEqual(Format.tickStep(for: 8), 1)
+        XCTAssertEqual(Format.tickStep(for: 3600), 600)
     }
 }
 

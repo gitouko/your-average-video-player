@@ -108,22 +108,38 @@ double Player::sourcePositionAtOutput(double frame) const {
 	return prevPos;
 }
 
+// Caption control may be called from any non-audio thread (the app loads models in the
+// background while the UI can toggle captions or move the inaccuracy slider). captionMutex
+// guards the owner and the wanted state; the slow model load runs without holding it.
 bool Player::enableCaptions(const std::string &modelDir, std::string &error) {
-	if (!recognizerOwner) {
-		auto r = Recognizer::create(modelDir, error);
-		if (!r) return false;
+	{
+		std::lock_guard<std::mutex> lock(captionMutex);
+		captionsWanted = true;
+		if (recognizerOwner) {
+			recognizerOwner->setActive(true);
+			return true;
+		}
+	}
+	auto r = Recognizer::create(modelDir, error);
+	if (!r) return false;
+	std::lock_guard<std::mutex> lock(captionMutex);
+	if (!recognizerOwner) { // otherwise a concurrent call installed one first; discard ours
+		r->setIntensity(captionIntensity);
 		recognizerOwner = std::move(r);
 		recognizer.store(recognizerOwner.get());
 	}
-	recognizerOwner->setActive(true);
+	recognizerOwner->setActive(captionsWanted);
 	return true;
 }
 
 void Player::disableCaptions() {
+	std::lock_guard<std::mutex> lock(captionMutex);
+	captionsWanted = false;
 	if (recognizerOwner) recognizerOwner->setActive(false);
 }
 
 void Player::releaseCaptions() {
+	std::lock_guard<std::mutex> lock(captionMutex);
 	if (!recognizerOwner) return;
 	recognizer.store(nullptr);
 	// Wait until the audio thread is outside any render that might still hold the pointer.
@@ -134,14 +150,23 @@ void Player::releaseCaptions() {
 }
 
 void Player::setCaptionInaccuracy(double x) {
+	std::lock_guard<std::mutex> lock(captionMutex);
+	captionIntensity = x;
 	if (recognizerOwner) recognizerOwner->setIntensity(x);
 }
 
 void Player::resetCaptions() {
+	std::lock_guard<std::mutex> lock(captionMutex);
 	if (recognizerOwner) recognizerOwner->reset();
 }
 
+bool Player::captionsActive() {
+	std::lock_guard<std::mutex> lock(captionMutex);
+	return recognizerOwner && recognizerOwner->active();
+}
+
 std::string Player::captionsJson() {
+	std::lock_guard<std::mutex> lock(captionMutex);
 	if (!recognizerOwner) return "{\"now\":0,\"dropped\":0,\"segments\":[]}";
 	return recognizerOwner->snapshotJson();
 }

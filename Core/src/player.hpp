@@ -53,6 +53,7 @@ public:
 	void setCaptionInaccuracy(double x);
 	void resetCaptions();
 	std::string captionsJson();
+	bool captionsActive(); // a recogniser exists and is listening
 
 	// Magnitudes in dB of the most recent output: `count` log-spaced bins over [minHz, maxHz]
 	// and, if `keys` is not null, the 88 piano keys A0..C8.
@@ -90,7 +91,10 @@ private:
 	std::shared_ptr<const Source> retiredSource, currentSourceForMaintenance;
 
 	// Recogniser lifetime: the audio thread uses it between renderEpoch increments.
+	std::mutex captionMutex; // control threads only, never the audio thread
 	std::unique_ptr<Recognizer> recognizerOwner;
+	bool captionsWanted = false;
+	double captionIntensity = 0;
 	std::atomic<Recognizer *> recognizer{nullptr};
 	std::atomic<uint64_t> renderEpoch{0};
 
