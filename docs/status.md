@@ -11,8 +11,9 @@ Updated 2026-12-11.
 |---|---|---|
 | C++ core: playback engine, freeze, LiveScrub, loops, Varispeed, limiter, timeline, spectrum, recording tap, captions worker, export | 45 tests on Linux in CI, also under AddressSanitizer + UBSan; ThreadSanitizer locally | All pass |
 | Caption accuracy (LibriVox sample from PocketSphinx's test data) | Core test | Word error rate 0.37 at 0 % caption inaccuracy, 0.92 at 100 %, while still producing 94 % as many words as were spoken (captions don't go blank) |
-| Swift app compiles for the simulator and for devices | CI, Xcode 27 on macOS 27 | Builds; 18 unit tests pass in the iPhone simulator |
-| Unsigned IPA is produced | CI artifact `YourAverageVideoPlayer-unsigned-ipa` | Produced; not yet installed anywhere |
+| Swift app compiles for the simulator and for devices | CI, Xcode 27 on macOS 27 | Builds with no compiler warnings; 18 unit tests pass in the iPhone simulator |
+| App bundle contents | CI check before packaging | arm64; all speech-model files present; bundle ID `com.gitouko.youraveragevideoplayer`, version 1.0.0, iOS 17.0 or later, background audio declared |
+| Unsigned IPA is produced | CI artifact `YourAverageVideoPlayer-unsigned-ipa` (29 MB; GitHub keeps each build's artifact 14 days) | Produced; not yet installed anywhere |
 
 The unit tests cover app logic (caption layout, settings and preset validation, saved per-file state, formatting, recording sizes and names) and the Swift–C++ bridge (render, export length, error reporting). They do not drive the interface.
 

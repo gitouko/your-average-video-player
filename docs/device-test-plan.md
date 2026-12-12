@@ -25,6 +25,7 @@ For the first install on the iPhone 16 Pro (iOS 27.2). About 30–40 minutes. Us
 13. Loops: set A and B, play through the loop several times; the joins should be clean. Markers: add, jump to, rename, delete.
 14. Spectrum panel: play a sustained note; the keyboard highlights the right key.
 15. Video stays in step with the sound during normal play, slow and fast speeds, reverse, freeze and scrubbing (lip sync during normal play is the main check).
+    Leave a video playing in reverse (or frozen) for longer than your Auto-Lock time: the screen stays on. When paused, it locks as usual.
 
 ## Captions
 
