@@ -184,9 +184,14 @@ final class Lexicon: @unchecked Sendable {
         if seed.isEmpty { return base.map(\.word) }
         let cacheKey = seed + "\u{1F}" + word
         if let cached = lock.withLock({ seededCache[cacheKey] }) { return cached }
-        let result = base.map { (score: $0.score + Self.seedJitter * Self.unit("rank|\(seed)|\(word)|\($0.word)"), word: $0.word) }
-            .sorted { $0.score != $1.score ? $0.score < $1.score : $0.word < $1.word }
-            .map(\.word)
+        var nudged: [(score: Double, word: String)] = []
+        nudged.reserveCapacity(base.count)
+        for option in base {
+            let nudge: Double = Self.seedJitter * Self.unit("rank|\(seed)|\(word)|\(option.word)")
+            nudged.append((score: option.score + nudge, word: option.word))
+        }
+        nudged.sort { a, b in a.score != b.score ? a.score < b.score : a.word < b.word }
+        let result: [String] = nudged.map { $0.word }
         lock.withLock { seededCache[cacheKey] = result }
         return result
     }
