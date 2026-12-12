@@ -15,7 +15,7 @@ case "${1:-}" in
 --tsan)
 	build="$root/build/host-tsan"
 	flags="-fsanitize=thread -g -O1"
-	only="^(ring|source|player|recognition)$" ;;
+	only="^(ring|source|player|speech)$" ;;
 esac
 mkdir -p "$build"
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)

@@ -1,4 +1,4 @@
-/* C interface to the playback, caption-feed and analysis core of Your average video player.
+/* C interface to the playback, speech-reading and analysis core of Your average video player.
  * All audio is 48 kHz. Frames are per-channel sample indices at 48 kHz.
  * Threading rules are stated per function; "audio thread" means the real-time render callback. */
 #ifndef YAVP_CORE_H
@@ -40,6 +40,18 @@ int yavp_source_channels(const yavp_source *source);
 void yavp_source_waveform(const yavp_source *source, int channel, double start_frame, double end_frame, int columns, float *mins, float *maxs);
 /* Releases the caller's reference; players and exports keep their own. */
 void yavp_source_release(yavp_source *source);
+
+/* ---- Speech reader: the decoded soundtrack as 16 kHz mono, for transcribing captions ---- */
+
+typedef struct yavp_speech_reader yavp_speech_reader;
+/* Reads from start_frame (48 kHz) onwards; keeps its own reference to the source. */
+yavp_speech_reader *yavp_speech_reader_create(yavp_source *source, int64_t start_frame);
+/* Writes up to max samples (any non-audio thread, one at a time). Returns the count, 0 when the
+ * next audio is not decoded yet, or -1 at the end of the soundtrack. */
+int yavp_speech_reader_read(yavp_speech_reader *reader, float *samples, int max);
+/* Next 48 kHz source frame to be read. */
+int64_t yavp_speech_reader_position(const yavp_speech_reader *reader);
+void yavp_speech_reader_destroy(yavp_speech_reader *reader);
 
 /* ---- Player ---- */
 
@@ -83,28 +95,7 @@ void yavp_player_maintain(yavp_player *player);
 
 /* ---- Captions ---- */
 
-/* The heard signal for the app's speech recogniser: mono, 16 kHz. While active, the audio thread
- * queues up to 8 s; read it from one thread at a time. */
-void yavp_player_set_recognition_active(yavp_player *player, bool active);
-/* Drops queued audio at the next read. */
-void yavp_player_reset_recognition(yavp_player *player);
-
-typedef struct {
-    int64_t output_frame; /* player output frame (48 kHz) heard at the first sample */
-    bool break_before;    /* not continuous with the previous read (seek, loop, pause, drop) */
-} yavp_recognition_chunk;
-
-/* Writes up to max samples that are continuous in output time; returns the count (0 if none). */
-int yavp_player_read_recognition(yavp_player *player, float *samples, int max, yavp_recognition_chunk *chunk);
-uint64_t yavp_player_recognition_dropped(const yavp_player *player);
-
-/* ---- Analysis ---- */
-
-/* dB (0 = full-scale sine, floor -120) of recent output: bin_count log-spaced bins over
- * [min_hz, max_hz] and, if keys is not NULL, the 88 piano keys A0...C8. */
-void yavp_player_spectrum(yavp_player *player, float *bins, int bin_count, float min_hz, float max_hz, float *keys);
-
-/* ---- Recording tap (processed output, never the recognition-only signal) ---- */
+/* ---- Recording tap (processed output) ---- */
 
 /* Call set_recording and read_recording from the same thread. Read until 0 after stopping. */
 void yavp_player_set_recording(yavp_player *player, bool active);

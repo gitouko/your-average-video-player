@@ -9,7 +9,7 @@ enum SpeechSetup {
         var errorDescription: String? { message }
     }
 
-    /// Sample format of the core's recognition feed.
+    /// Sample format of the core's speech reader.
     static let feedFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
 
     /// Asks for speech recognition permission if needed, checks the device, and installs the
@@ -28,7 +28,7 @@ enum SpeechSetup {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
             throw Failure(message: "English speech recognition isn't available on this iPhone.")
         }
-        let probe = makeTranscriber(locale: locale, live: false)
+        let probe = makeTranscriber(locale: locale)
         do {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [probe]) {
                 progress("Downloading the English speech model…")
@@ -40,11 +40,9 @@ enum SpeechSetup {
         return locale
     }
 
-    /// Live captions report tentative results so words can appear while a phrase is spoken.
-    /// `fastResults` is left off: it trades accuracy for speed.
-    static func makeTranscriber(locale: Locale, live: Bool) -> SpeechTranscriber {
-        SpeechTranscriber(locale: locale, transcriptionOptions: [],
-                          reportingOptions: live ? [.volatileResults] : [], attributeOptions: [])
+    /// Whole-file transcription: final results only, which are the most accurate.
+    static func makeTranscriber(locale: Locale) -> SpeechTranscriber {
+        SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
     }
 
     static func authorization() async -> SFSpeechRecognizerAuthorizationStatus {
@@ -92,156 +90,6 @@ enum SpeechSetup {
 
     static func converter(to format: AVAudioFormat) -> AVAudioConverter? {
         format == feedFormat ? nil : AVAudioConverter(from: feedFormat, to: format)
-    }
-}
-
-/// Live captions: reads what you hear from the core (16 kHz, with caption inaccuracy applied),
-/// feeds it to SpeechAnalyzer, and reports tentative and final text on the main queue.
-final class SpeechCaptioner: @unchecked Sendable {
-    enum Event: Equatable {
-        case preparing(String)
-        case running
-        case failed(String)
-        case result(text: String, isFinal: Bool)
-    }
-
-    /// Called on the main queue.
-    var onEvent: ((Event) -> Void)?
-
-    private let core: CorePlayer
-    private var task: Task<Void, Never>?
-    private var stopping: Task<Void, Never>? // a stopped session still tearing down
-    private let lock = NSLock()
-    private var fedSeconds = 0.0    // analyzer input time fed so far (feed task)
-    private var ignoreBefore = 0.0  // results ending before this belong to cleared captions
-
-    init(core: CorePlayer) { self.core = core }
-
-    var isStarted: Bool { task != nil }
-
-    /// Main thread.
-    func start() {
-        guard task == nil else { return }
-        // The core's feed has one reader: wait until a stopped session has finished reading.
-        let previous = stopping
-        task = Task.detached(priority: .userInitiated) { [weak self] in
-            await previous?.value
-            await self?.run()
-        }
-    }
-
-    /// Main thread.
-    func stop() {
-        task?.cancel()
-        stopping = task
-        task = nil
-        core.setRecognitionActive(false)
-    }
-
-    /// Main thread: results for audio heard so far are no longer wanted (new file, cleared captions).
-    func discardPending() {
-        lock.withLock { ignoreBefore = fedSeconds }
-    }
-
-    private func report(_ event: Event) {
-        DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
-    }
-
-    private func run() async {
-        let locale: Locale
-        do {
-            locale = try await SpeechSetup.prepare { [weak self] in self?.report(.preparing($0)) }
-        } catch {
-            report(.failed(error.localizedDescription))
-            return
-        }
-        let transcriber = SpeechSetup.makeTranscriber(locale: locale, live: true)
-        guard !Task.isCancelled,
-              let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            if !Task.isCancelled { report(.failed("Speech recognition has no usable audio format.")) }
-            return
-        }
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let (inputs, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        do {
-            try await analyzer.prepareToAnalyze(in: format)
-            try await analyzer.start(inputSequence: inputs)
-        } catch {
-            report(.failed("Speech recognition couldn't start: \(error.localizedDescription)"))
-            return
-        }
-
-        let results = Task { [weak self] in
-            do {
-                for try await result in transcriber.results {
-                    self?.deliver(String(result.text.characters), isFinal: result.isFinal, end: result.range.end.seconds)
-                }
-            } catch {
-                if !Task.isCancelled { self?.report(.failed("Speech recognition stopped: \(error.localizedDescription)")) }
-            }
-        }
-
-        lock.withLock {
-            fedSeconds = 0
-            ignoreBefore = 0
-        }
-        core.resetRecognition()
-        core.setRecognitionActive(true)
-        report(.running)
-        await feed(analyzer: analyzer, continuation: continuation, converter: SpeechSetup.converter(to: format))
-
-        core.setRecognitionActive(false)
-        continuation.finish()
-        results.cancel()
-        await analyzer.cancelAndFinishNow()
-    }
-
-    private func deliver(_ text: String, isFinal: Bool, end: Double) {
-        let stale = lock.withLock { end.isFinite && end <= ignoreBefore }
-        if !stale { report(.result(text: text, isFinal: isFinal)) }
-    }
-
-    /// Polls the core every 40 ms. Phrases are closed (finalized) at every break in what you hear
-    /// (seek, loop, pause) and after 0.6 s without new audio, so a paused phrase doesn't hang.
-    private func feed(analyzer: SpeechAnalyzer, continuation: AsyncStream<AnalyzerInput>.Continuation,
-                      converter: AVAudioConverter?) async {
-        var scratch = [Float](repeating: 0, count: 1600)
-        var fed = 0.0, finalized = 0.0
-        var idleSince: Date?
-        let timescale = CMTimeScale(16000)
-
-        func finalize() async {
-            guard fed > finalized else { return }
-            try? await analyzer.finalize(through: CMTime(seconds: fed, preferredTimescale: timescale))
-            finalized = fed
-        }
-
-        while !Task.isCancelled {
-            var heardSomething = false
-            while !Task.isCancelled {
-                let chunk = scratch.withUnsafeMutableBufferPointer { core.readRecognition(into: $0) }
-                if chunk.count == 0 { break }
-                heardSomething = true
-                if chunk.breakBefore { await finalize() }
-                let input = scratch.withUnsafeBufferPointer { all in
-                    SpeechSetup.buffer(UnsafeBufferPointer(rebasing: all[0..<chunk.count]))
-                }
-                if let input, let converted = SpeechSetup.convert(input, with: converter) {
-                    continuation.yield(AnalyzerInput(buffer: converted))
-                }
-                fed += Double(chunk.count) / 16000
-                let total = fed
-                lock.withLock { fedSeconds = total }
-            }
-            if heardSomething {
-                idleSince = nil
-            } else if let since = idleSince {
-                if Date().timeIntervalSince(since) > 0.6 { await finalize() }
-            } else {
-                idleSince = Date()
-            }
-            try? await Task.sleep(for: .milliseconds(40))
-        }
     }
 }
 
@@ -304,7 +152,7 @@ enum CaptionAccuracy {
     }
 
     private static func transcribe(_ samples: [Float], locale: Locale) async throws -> String {
-        let transcriber = SpeechSetup.makeTranscriber(locale: locale, live: false)
+        let transcriber = SpeechSetup.makeTranscriber(locale: locale)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
             throw SpeechSetup.Failure(message: "Speech recognition has no usable audio format.")
         }

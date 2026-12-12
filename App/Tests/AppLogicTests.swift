@@ -1,65 +1,53 @@
 import XCTest
 @testable import YourAverageVideoPlayer
 
-final class CaptionComposerTests: XCTestCase {
-    private func segment(_ id: UInt64, final: Bool, updated: Double, _ words: [(String, Bool)]) -> CaptionSnapshot.Segment {
-        .init(id: id, final: final, updated: updated, words: words.map { .init(text: $0.0, stable: $0.1) })
+final class CaptionTimelineTests: XCTestCase {
+    override func setUpWithError() throws {
+        try Mishearing.shared.loadNow()
     }
 
-    func testFinishedPhrasesExpireAfterPersistence() {
-        let s = CaptionSnapshot(segments: [
-            segment(1, final: true, updated: 2, [("old", true)]),
-            segment(2, final: true, updated: 9, [("recent", true), ("phrase", true)]),
-        ])
-        XCTAssertEqual(CaptionComposer.blocks(s, mode: .phrases, persistence: 4, now: 10), ["recent phrase"])
+    private func words(_ list: [(String, Double, Double)]) -> TranscriptPhrase {
+        TranscriptPhrase(words: list.map { TimedWord(text: $0.0, start: $0.1, end: $0.2) })
     }
 
-    func testWordByWordShowsOnlyStableLeadingWords() {
-        let s = CaptionSnapshot(segments: [
-            segment(1, final: false, updated: 5, [("going", true), ("to", true), ("thee", false), ("store", true)]),
-        ])
-        XCTAssertEqual(CaptionComposer.blocks(s, mode: .wordByWord, persistence: 4, now: 5), ["going to"])
-        XCTAssertEqual(CaptionComposer.blocks(s, mode: .phrases, persistence: 4, now: 5), [])
+    private var transcript: Transcript {
+        var t = Transcript(duration: 20, signature: "s")
+        t.add(words([("hello", 1.0, 1.4), ("there", 1.4, 1.8), ("friend", 1.8, 2.4)]))
+        t.add(words([("how", 5.0, 5.3), ("are", 5.3, 5.6), ("you", 5.6, 6.0)]))
+        t.cover(0, 20)
+        return t
     }
 
-    func testTranscriptRevealsSettledWordsAndKeepsThemShown() {
-        var t = CaptionTranscript()
-        t.apply(text: "going to the", isFinal: false, now: 0)
-        t.advance(now: 0.1)
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.1), [])
-        t.advance(now: 0.3)
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.3), ["going to the"])
-        // Capitals and punctuation are not a change; a new word waits until it settles.
-        t.apply(text: "Going to the store", isFinal: false, now: 0.35)
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.35), ["Going to the"])
-        // A revised word that was already shown stays shown with its new spelling.
-        t.apply(text: "Going to their store", isFinal: false, now: 0.4)
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.4), ["Going to their"])
-        t.advance(now: 0.7)
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.7), ["Going to their store"])
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .phrases, persistence: 4, now: 0.7), [])
+    private func show(_ time: Double, reverse: Bool = false, mode: CaptionMode = .wordByWord, persistence: Double = 4,
+                      backwards: Bool = false, inaccuracy: Double = 0) -> [String] {
+        CaptionTimeline.blocks(transcript, at: time, reverse: reverse, mode: mode, persistence: persistence,
+                               backwards: backwards, inaccuracy: inaccuracy)
     }
 
-    func testFinalResultKeepsTheRestOfThePhraseInProgress() {
-        var t = CaptionTranscript()
-        t.apply(text: "the quick brown fox jumps", isFinal: false, now: 0)
-        t.apply(text: "The quick brown fox.", isFinal: true, now: 1)
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .phrases, persistence: 4, now: 1), ["The quick brown fox."])
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 1), ["The quick brown fox.", "jumps"])
-        // A final that doesn't match the phrase in progress replaces it.
-        t.apply(text: "over the hill", isFinal: false, now: 2)
-        t.apply(text: "Something else.", isFinal: true, now: 2.1)
-        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 2.1), ["The quick brown fox.", "Something else."])
+    func testWordsAppearAsTheyAreHeard() {
+        XCTAssertEqual(show(0.5), [])
+        XCTAssertEqual(show(1.5), ["hello there"])
+        XCTAssertEqual(show(2.5), ["hello there friend"])
+        XCTAssertEqual(show(5.4), ["hello there friend", "how are"])
+        XCTAssertEqual(show(5.4, persistence: 2), ["how are"])
+        XCTAssertEqual(show(12), [])
     }
 
-    func testOldPhrasesAreForgotten() {
-        var t = CaptionTranscript()
-        t.apply(text: "first.", isFinal: true, now: 0)
-        t.apply(text: "second.", isFinal: true, now: 15)
-        t.advance(now: CaptionTranscript.keepSeconds + 1)
-        XCTAssertEqual(t.finals.map { $0.words.first?.text }, ["second."])
-        t.clear()
-        XCTAssertTrue(t.isEmpty)
+    func testWholePhrasesShowFromTheirFirstWord() {
+        XCTAssertEqual(show(1.1, mode: .phrases), ["hello there friend"])
+        XCTAssertEqual(show(0.9, mode: .phrases), [])
+    }
+
+    func testReverseShowsWordsPassedGoingBackwards() {
+        XCTAssertEqual(show(5.5, reverse: true), ["are you"])
+        XCTAssertEqual(show(3.0, reverse: true), ["how are you"])
+        // Backwards words (reference: docs/mishearing-reference.py), in the order heard.
+        XCTAssertEqual(show(2.0, reverse: true, backwards: true), ["ooh raw ouch", "dneirf"])
+    }
+
+    func testInaccuracyAppliesToShownWords() {
+        XCTAssertEqual(show(2.5, inaccuracy: 1), ["he low dare frowned"])
+        XCTAssertEqual(show(2.5, inaccuracy: 0.5), ["hello they're friend"])
     }
 
     func testWordErrorRateCountsSubstitutionsInsertionsAndDeletions() {
@@ -74,6 +62,106 @@ final class CaptionComposerTests: XCTestCase {
         let lines = CaptionRenderer.wrap("the quick brown fox jumps over the lazy dog", width: 120, attributes: attrs)
         XCTAssertGreaterThan(lines.count, 1)
         XCTAssertEqual(lines.joined(separator: " "), "the quick brown fox jumps over the lazy dog")
+    }
+}
+
+final class TranscriptTests: XCTestCase {
+    private func phrase(_ start: Double, _ text: String = "word") -> TranscriptPhrase {
+        TranscriptPhrase(words: [TimedWord(text: text, start: start, end: start + 0.5)])
+    }
+
+    func testCoverageMergesAndFindsGaps() {
+        var t = Transcript(duration: 20, signature: "s")
+        t.cover(0, 5)
+        t.cover(10, 15)
+        t.cover(5.02, 8) // joins the first stretch
+        XCTAssertEqual(t.covered, [Transcript.Span(start: 0, end: 8), Transcript.Span(start: 10, end: 15)])
+        XCTAssertEqual(t.progress, 13.0 / 20, accuracy: 1e-9)
+        XCTAssertEqual(t.firstGap(from: 0), 8)
+        XCTAssertEqual(t.firstGap(from: 12), 15)
+        XCTAssertEqual(t.nextGap(playhead: 16), 16)
+        XCTAssertEqual(t.coveredStart(after: 8.5), 10)
+        XCTAssertFalse(t.isComplete)
+        t.cover(8, 10)
+        t.cover(15, 20)
+        XCTAssertTrue(t.isComplete)
+        XCTAssertNil(t.nextGap(playhead: 3))
+    }
+
+    func testPhrasesFromAnotherPassAreNotDuplicated() {
+        var t = Transcript(duration: 20, signature: "s")
+        t.add(phrase(1, "a"))
+        t.cover(0, 4)
+        t.add(phrase(3, "duplicate")) // inside audio already transcribed
+        t.add(phrase(9, "c"))
+        t.add(phrase(6, "b"))
+        XCTAssertEqual(t.phrases.map { $0.words[0].text }, ["a", "b", "c"])
+        XCTAssertEqual(t.phraseIndex(atOrBefore: 0.5), nil)
+        XCTAssertEqual(t.phraseIndex(atOrBefore: 6), 1)
+        XCTAssertEqual(t.phraseIndex(atOrBefore: 100), 2)
+    }
+
+    func testRoundTrip() throws {
+        var t = Transcript(duration: 20, signature: "sig")
+        t.add(phrase(1, "hello,"))
+        t.cover(0, 3)
+        let decoded = try JSONDecoder().decode(Transcript.self, from: JSONEncoder().encode(t))
+        XCTAssertEqual(decoded, t)
+    }
+
+    func testRecogniserWordsGetTimesAndPunctuation() throws {
+        typealias T = PreTranscriber.Token
+        let p = try XCTUnwrap(PreTranscriber.timedPhrase([T(text: "Hello", start: 0, end: 0.5), T(text: ",", start: nil, end: nil),
+                                                          T(text: "world", start: nil, end: nil), T(text: "again", start: 1.0, end: 1.4)],
+                                                         resultStart: 0, resultEnd: 1.5, offset: 10))
+        XCTAssertEqual(p.words, [TimedWord(text: "Hello,", start: 10, end: 10.5), TimedWord(text: "world", start: 10.5, end: 11),
+                                 TimedWord(text: "again", start: 11, end: 11.4)])
+        let untimed = try XCTUnwrap(PreTranscriber.timedPhrase([T(text: "a", start: nil, end: nil), T(text: "b", start: nil, end: nil)],
+                                                               resultStart: 2, resultEnd: 4, offset: 0))
+        XCTAssertEqual(untimed.words, [TimedWord(text: "a", start: 2, end: 3), TimedWord(text: "b", start: 3, end: 4)])
+    }
+
+    func testChunkFilterDropsCutWordsAndOverlaps() {
+        let p = TranscriptPhrase(words: [TimedWord(text: "x", start: 10.1, end: 10.4), TimedWord(text: "y", start: 10.4, end: 10.9)])
+        let untrusted = PreTranscriber.PhraseFilter(start: 10, windowEnd: 100, trustedStart: false, cutAtWindowEnd: false)
+        XCTAssertNil(untrusted.apply(p)) // may begin mid-word
+        let trusted = PreTranscriber.PhraseFilter(start: 10, windowEnd: 100, trustedStart: true, cutAtWindowEnd: false)
+        XCTAssertEqual(trusted.apply(p), p)
+        let cut = PreTranscriber.PhraseFilter(start: 0, windowEnd: 10.3, trustedStart: true, cutAtWindowEnd: true)
+        XCTAssertEqual(cut.apply(p)?.words.map(\.text), ["x"])
+        let late = PreTranscriber.PhraseFilter(start: 0, windowEnd: 10, trustedStart: true, cutAtWindowEnd: false)
+        XCTAssertNil(late.apply(p))
+    }
+}
+
+final class CaptionEffectsTests: XCTestCase {
+    func testBendingTheSoundAddsInaccuracy() {
+        XCTAssertEqual(CaptionEffects.extraInaccuracy(rate: 1, semitones: 0, frozenFor: 0), 0, accuracy: 1e-9)
+        XCTAssertEqual(CaptionEffects.extraInaccuracy(rate: 0.5, semitones: 0, frozenFor: 0), 0.25, accuracy: 1e-9)
+        XCTAssertEqual(CaptionEffects.extraInaccuracy(rate: -2, semitones: 0, frozenFor: 0), 0.25, accuracy: 1e-9)
+        XCTAssertEqual(CaptionEffects.extraInaccuracy(rate: 1, semitones: -12, frozenFor: 0), 0.25, accuracy: 1e-9)
+        XCTAssertEqual(CaptionEffects.extraInaccuracy(rate: 0, semitones: 0, frozenFor: 2), 0.5, accuracy: 1e-9)
+        let effects = CaptionEffects()
+        XCTAssertEqual(effects.inaccuracy(slider: 0.9, semitones: 24, enabled: true), 1)
+        XCTAssertEqual(effects.inaccuracy(slider: 0.3, semitones: 24, enabled: false), 0.3, accuracy: 1e-9)
+    }
+
+    func testTracksDirectionAndFreezes() {
+        var e = CaptionEffects()
+        var position = 10.0
+        for frame in 0..<60 { // one second backwards at 1x
+            position -= 1.0 / 60
+            e.update(position: position, now: Double(frame) / 60, moving: true)
+        }
+        XCTAssertTrue(e.reverse)
+        XCTAssertEqual(e.rate, -1, accuracy: 0.05)
+        for frame in 60..<180 { // two seconds held still while playing at 0x
+            e.update(position: position, now: Double(frame) / 60, moving: true)
+        }
+        XCTAssertTrue(e.reverse) // a freeze keeps the last direction
+        XCTAssertGreaterThan(e.frozenFor, 1.0)
+        e.update(position: position, now: 3.1, moving: false) // paused: not an effect
+        XCTAssertEqual(e.frozenFor, 0)
     }
 }
 
@@ -255,6 +343,16 @@ final class MishearingTests: XCTestCase {
         ]
         for (text, x, expected) in vectors {
             XCTAssertEqual(Mishearing.shared.phrase(text, inaccuracy: x), expected, "\(Int(x * 100))%: \(text)")
+        }
+    }
+
+    /// `python3 docs/mishearing-reference.py --backwards`.
+    func testBackwardsWordsMatchReference() {
+        let expected: [(String, String)] = [("cat", "tack"), ("dog", "good"), ("Dog", "Good"), ("the", "of"), ("know", "own"),
+                                            ("money", "annum"), ("Welcome", "Emoclew"), ("coffee", "eeffoc"),
+                                            ("nothing", "gnihton"), ("Xyzzy", "Yzzyx"), ("I", "I")]
+        for (word, backwards) in expected {
+            XCTAssertEqual(Mishearing.shared.backwards(word), backwards, word)
         }
     }
 

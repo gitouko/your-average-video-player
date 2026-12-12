@@ -131,6 +131,10 @@ struct StatusRow: View {
             }
             Spacer()
             if controller.loopEnabled { StateChip(text: "LOOP", color: Theme.signal) }
+            if controller.captionStatus == .on && controller.captionProgress < 1 {
+                StateChip(text: "CAPTIONS \(Int(controller.captionProgress * 100))%", color: Theme.secondaryInk)
+                    .accessibilityLabel("Captions transcribed: \(Int(controller.captionProgress * 100)) percent")
+            }
             if controller.captionStatus == .on && controller.settings.captionInaccuracy > 0 {
                 StateChip(text: "MISHEAR \(Int((controller.settings.captionInaccuracy * 100).rounded()))%", color: Theme.marker)
             }

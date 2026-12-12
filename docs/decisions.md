@@ -22,7 +22,7 @@ Configuration (Default): block 60 ms / interval 15 ms (30 ms output latency) rat
 
 Rejected alternatives: AVAudioUnitTimePitch (documented limits of ±2400 cents and a minimum rate of 1/32, so it cannot cover ±36 semitones or zero speed; from Apple's documentation, not yet re-checked on device); a custom granular engine (more code, and no better quality, than an available processor under a permissive licence).
 
-## D3. Recognition on a branch of the processed signal — Accepted 2026-12-11; recogniser replaced by D10
+## D3. Recognition on a branch of the processed signal — Accepted 2026-12-11; superseded by D13 (2026-12-12)
 
 Processed output → downmix → 48→16 kHz decimation → optional recognition-only degradation → recogniser, on a non-real-time thread fed by a bounded queue. (Originally PocketSphinx; since D10, Apple's SpeechTranscriber. The PocketSphinx-specific notes below are kept for history.) Captions therefore follow what the manipulated audio sounds like, in output chronology. Degradation never touches the audible or recorded signal.
 
@@ -73,3 +73,12 @@ Now the recogniser hears the real audio, and the slider turns that share of capt
 Measured with the reference implementation (`docs/mishearing-reference.py`) on 261 words of mixed speech-like text: 10 % → 92 % of words right, 25 % → 75 %, 50 % → 48 %, 75 % → 18 %, 100 % → 0 % (still all words, never blank). On the phone the recogniser's own errors come on top; *Check caption accuracy* reports both. The Swift port is tested against the reference's outputs.
 
 The core no longer distorts the recognition branch; the frequency shifter was removed.
+
+## D13. Captions are transcribed ahead of playback — Accepted 2026-12-12
+
+The owner found live captions 2–4 s late: a live recogniser can only commit a word after hearing it and some context. At the owner's suggestion (like YouTube's automatic captions), the soundtrack is now transcribed when a file opens and captions are drawn from the transcript at the moment being heard, so a word shows exactly when it is heard, at any speed, while scrubbing, frozen or in reverse.
+
+- **Transcription.** Apple's SpeechTranscriber in file mode (final results only, word time ranges via `audioTimeRange`) reads the decoded audio cache through the core's `SpeechReader` (16 kHz mono, following the decoder while a file is still being prepared). It runs in passes of up to 90 s (plus 10 s of overlap), each with a fresh analyzer so memory stays bounded; the next pass starts where the last whole phrase ended, so passes begin at a pause. Transcription starts at the playhead, restarts at a jump into untranscribed audio (2 s early, dropping a first phrase that may begin mid-word), then fills the gaps. Phrases starting inside audio another pass has covered are dropped. Transcripts are saved per file and audio track next to the audio cache, with the file signature, and reused on reopening.
+- **Display.** Going forwards a word shows once playback reaches its start (word-by-word) or the whole phrase from its first word (phrases); going backwards, words show once passed, in the order heard. A phrase stays for "phrases stay for" seconds of soundtrack.
+- **Inaccuracy (D12) applies unchanged**, plus, with "Effects make captions mishear" on (default): speed away from 1× and pitch away from 0 add to the slider (0.25 per doubling or halving of speed, 0.25 per 12 semitones), a freeze makes the held words drift over about 4 s, and reverse shows what each word sounds like backwards (its sounds reversed and matched in the pronunciation list: "cat" → "tack"; spelled backwards when nothing is close). The effective value is kept to 5 % steps so captions don't jitter.
+- **Trade-off.** Captions no longer come from the manipulated audio, so effects reach them through the rules above rather than through recognition. Live recognition and the core's recognition feed were removed.

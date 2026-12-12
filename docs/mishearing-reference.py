@@ -73,6 +73,41 @@ def candidates(word):
     _cache[word] = res
     return res
 
+_back = {}
+def backwards(word):
+    """What a word sounds like played in reverse: its sounds reversed, matched to the closest
+    word (or two); spelled backwards when nothing is close."""
+    key = word.lower().replace('’', "'")
+    if key in _back: return _back[key]
+    if key not in pron:
+        res = key[::-1]
+    else:
+        rp = pron[key][::-1]
+        res = None
+        if exact.get(rp): res = exact[rp][0]
+        if res is None:
+            near_ = near(rp, False)
+            if near_:
+                w, c = best(near_)
+                if c <= 0.8: res = w
+        if res is None and len(rp) >= 4:
+            options = []
+            for i in range(2, len(rp) - 1):
+                left, right = near(rp[:i], True), near(rp[i:], True)
+                if not left or not right: continue
+                (lw, lc), (rw, rc) = best(left), best(right)
+                if lc + rc <= 0.8: options.append((lc + rc, i, lw + ' ' + rw))
+            if options: res = min(options)[2]
+        if res is None: res = key[::-1]
+    _back[key] = res
+    return res
+
+def backwards_word(core):
+    rep = backwards(core)
+    if len(core) > 1 and core == core.upper(): return rep.upper()
+    if core[0].isupper(): return rep[0].upper() + rep[1:]
+    return rep
+
 def fnv01(s):
     h = 0xcbf29ce484222325
     for b in s.encode('utf-8'):
@@ -110,11 +145,17 @@ VECTORS = [
     ("I don’t know what happened, but THERE was a dog.", [0.6, 1.0]),
 ]
 
+BACKWARDS = ["cat", "dog", "Dog", "the", "know", "money", "Welcome", "coffee", "nothing", "Xyzzy", "I"]
+
 if __name__ == '__main__':
     if '--vectors' in sys.argv:
         for text, levels in VECTORS:
             for x in levels:
                 print(repr((text, x, mishear_phrase(text, x))))
+        sys.exit()
+    if '--backwards' in sys.argv:
+        for w in BACKWARDS:
+            print(repr((w, backwards_word(w))))
         sys.exit()
     t = "And Mr. John Dashwood had then leisure to consider how much there might be prudently in his power to do for them."
     for x in [0.1, 0.25, 0.5, 0.75, 1.0]:

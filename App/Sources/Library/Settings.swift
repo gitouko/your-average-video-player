@@ -133,6 +133,7 @@ struct AppSettings: Codable, Equatable {
     var captionsEnabled = true
     var captionMode = CaptionMode.wordByWord
     var captionInaccuracy: Double = 0 // 0...1
+    var captionEffects = true // speed, pitch, freezes and reverse also make captions mishear
     var captionStyle = CaptionStyle()
 
     var recordingAudioFormat = RecordingAudioFormat.m4a
@@ -155,6 +156,7 @@ struct AppSettings: Codable, Equatable {
         captionsEnabled = value(.captionsEnabled, d.captionsEnabled)
         captionMode = value(.captionMode, d.captionMode)
         captionInaccuracy = value(.captionInaccuracy, d.captionInaccuracy)
+        captionEffects = value(.captionEffects, d.captionEffects)
         captionStyle = value(.captionStyle, d.captionStyle)
         recordingAudioFormat = value(.recordingAudioFormat, d.recordingAudioFormat)
         recordCaptions = value(.recordCaptions, d.recordCaptions)

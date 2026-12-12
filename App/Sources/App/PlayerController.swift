@@ -50,9 +50,8 @@ final class PlayerController {
     let library = MediaLibrary()
     @ObservationIgnored private(set) var audio: AudioOutput!
     @ObservationIgnored private var recorder: SessionRecorder!
-    @ObservationIgnored private var captioner: SpeechCaptioner!
-    @ObservationIgnored private var transcript = CaptionTranscript()
-    @ObservationIgnored private var heardSeconds: Double = 0
+    @ObservationIgnored private var transcriber = PreTranscriber()
+    @ObservationIgnored private var captionEffects = CaptionEffects()
     @ObservationIgnored private var settingsSaveScheduled = false
     @ObservationIgnored private var accuracyCheckRunning = false
     @ObservationIgnored private(set) var source: CoreSource?
@@ -101,6 +100,8 @@ final class PlayerController {
     var audioTrackIndex = 0
     var captionBlocks: [String] = []
     var captionStatus = CaptionStatus.off
+    /// Share of the soundtrack transcribed so far (0...1).
+    var captionProgress: Double = 1
     var recording = RecordingState.idle
     var recordingElapsed: Double = 0
     var starving = false
@@ -117,8 +118,7 @@ final class PlayerController {
         recentItems = library.items
         audio = AudioOutput(player: core)
         recorder = SessionRecorder(player: core)
-        captioner = SpeechCaptioner(core: core)
-        captioner.onEvent = { [weak self] in self?.handleCaptionEvent($0) }
+        transcriber.onEvent = { [weak self] in self?.handleTranscriberEvent($0) }
         audio.onEvent = { [weak self] in self?.handleAudioEvent($0) }
         recorder.onFinish = { [weak self] in self?.recordingFinished($0) }
         core.setVolume(Float(settings.volume))
@@ -197,7 +197,7 @@ final class PlayerController {
         guard trackIndex < info.audioAssetTracks.count else {
             // Video without sound: a silent source keeps every transport feature working.
             let silent = try CoreSource.createSilent(path: path, frames: Int64(info.duration * CoreSource.sampleRate))
-            setSource(silent, trackIndex: trackIndex)
+            setSource(silent, trackIndex: trackIndex, captions: nil)
             decodeProgress = 1
             return
         }
@@ -207,7 +207,7 @@ final class PlayerController {
             let cached = try await Task.detached(priority: .userInitiated) {
                 try CoreSource.openComplete(path: path, channels: channels, frames: meta.frames)
             }.value
-            setSource(cached, trackIndex: trackIndex)
+            setSource(cached, trackIndex: trackIndex, captions: (key, signature, info.duration))
             decodeProgress = 1
             return
         }
@@ -219,7 +219,7 @@ final class PlayerController {
             throw MediaInspector.Rejected(reason: "Not enough free storage: decoding this audio needs \(Format.bytes(needed)).")
         }
         let source = try CoreSource.create(path: path, channels: channels, capacityFrames: capacity)
-        setSource(source, trackIndex: trackIndex)
+        setSource(source, trackIndex: trackIndex, captions: (key, signature, info.duration))
         decodeProgress = 0
         let job = AudioDecodeJob()
         decodeJob = job
@@ -248,11 +248,17 @@ final class PlayerController {
         }
     }
 
-    private func setSource(_ newSource: CoreSource, trackIndex: Int) {
+    /// `captions`: where to keep this soundtrack's transcript (nil for video without sound).
+    private func setSource(_ newSource: CoreSource, trackIndex: Int, captions: (key: String, signature: String, duration: Double)?) {
         source = newSource
         audioTrackIndex = trackIndex
         core.setSource(newSource)
-        clearCaptions()
+        captionEffects.reset()
+        if let captions {
+            transcriber.open(source: newSource, key: captions.key, signature: captions.signature, duration: captions.duration)
+        } else {
+            transcriber.close()
+        }
         updateCaptioning()
     }
 
@@ -313,7 +319,9 @@ final class PlayerController {
         current = nil
         isPlaying = false
         hasVideo = false
-        clearCaptions()
+        transcriber.close()
+        if !captionBlocks.isEmpty { captionBlocks = [] }
+        captionProgress = 1
         duration = 0
         position = 0
         clock.position = 0
@@ -533,62 +541,44 @@ final class PlayerController {
 
     // MARK: - Captions
 
-    /// Captions run while they're switched on, a file is open and the app is in the foreground.
-    /// Speech recognition permission is asked for the first time this happens.
+    /// Captions are transcribed while they're switched on and a file is open; speech
+    /// recognition permission is asked for the first time this happens.
     private func updateCaptioning() {
-        let wanted = settings.captionsEnabled && source != nil && !inBackground && !accuracyCheckRunning
-        if wanted {
-            if !captioner.isStarted {
-                captionStatus = .preparing("Starting speech recognition…")
-                captioner.start()
-            } else if captionStatus == .on {
-                core.setRecognitionActive(true)
-            }
-        } else if !settings.captionsEnabled || accuracyCheckRunning {
-            if captioner.isStarted { captioner.stop() }
+        transcriber.setEnabled(settings.captionsEnabled && source != nil)
+        if !settings.captionsEnabled {
             captionStatus = .off
-            clearCaptions()
-        } else {
-            core.setRecognitionActive(false) // backgrounded or no file: keep the recogniser, stop listening
+            if !captionBlocks.isEmpty { captionBlocks = [] }
         }
     }
 
-    /// Live captions pause while the accuracy check uses the recogniser.
+    /// Transcription pauses while the accuracy check uses the recogniser.
     func setAccuracyCheckRunning(_ running: Bool) {
-        accuracyCheckRunning = running
-        updateCaptioning()
+        transcriber.setPaused(running)
     }
 
-    private func handleCaptionEvent(_ event: SpeechCaptioner.Event) {
-        guard settings.captionsEnabled, !accuracyCheckRunning else { return }
+    private func handleTranscriberEvent(_ event: PreTranscriber.Event) {
         switch event {
-        case let .preparing(message):
-            captionStatus = .preparing(message)
-        case .running:
-            captionStatus = .on
-            if inBackground || source == nil { core.setRecognitionActive(false) }
-        case let .failed(message):
-            captioner.stop()
-            captionStatus = .failed(message)
-        case let .result(text, isFinal):
-            transcript.apply(text: text, isFinal: isFinal, now: heardSeconds)
-            recomposeCaptions()
+        case let .status(status):
+            guard settings.captionsEnabled else { return }
+            captionStatus = status
+        case .changed:
+            let progress = (transcriber.transcript.progress * 100).rounded(.down) / 100
+            if progress != captionProgress { captionProgress = progress }
         }
     }
 
-    private func clearCaptions() {
-        transcript.clear()
-        captioner?.discardPending()
-        if !captionBlocks.isEmpty { captionBlocks = [] }
-    }
-
-    /// Rebuilds the visible captions; called on new results, as words settle, and at once when
-    /// the caption style changes.
-    private func recomposeCaptions() {
-        let blocks = settings.captionsEnabled
-            ? CaptionComposer.blocks(transcript.snapshot, mode: settings.captionMode, persistence: settings.captionStyle.persistence,
-                                     now: heardSeconds, inaccuracy: settings.captionInaccuracy)
-            : []
+    /// Captions at the moment being heard: from the transcript, with the inaccuracy slider and,
+    /// if switched on, effects (speed, pitch, freezes; backwards words in reverse).
+    private func composeCaptions(at position: Double, semitones: Double) {
+        guard settings.captionsEnabled else {
+            if !captionBlocks.isEmpty { captionBlocks = [] }
+            return
+        }
+        let inaccuracy = captionEffects.inaccuracy(slider: settings.captionInaccuracy, semitones: semitones,
+                                                   enabled: settings.captionEffects)
+        let blocks = CaptionTimeline.blocks(transcriber.transcript, at: position, reverse: captionEffects.reverse,
+                                            mode: settings.captionMode, persistence: settings.captionStyle.persistence,
+                                            backwards: settings.captionEffects, inaccuracy: inaccuracy)
         if blocks != captionBlocks { captionBlocks = blocks }
     }
 
@@ -704,11 +694,11 @@ final class PlayerController {
                                       style: settings.recordCaptions ? settings.captionStyle : nil)
         }
 
-        heardSeconds = heardFrame / sr
-        if !transcript.isEmpty, now - lastCaptionPoll >= 0.05 {
+        captionEffects.update(position: audible, now: now, moving: status.playing || status.scrubbing)
+        if now - lastCaptionPoll >= 1.0 / 30 {
             lastCaptionPoll = now
-            transcript.advance(now: heardSeconds)
-            recomposeCaptions()
+            composeCaptions(at: audible, semitones: status.effectiveSemitones)
+            transcriber.playheadMoved(to: audible)
         }
 
         if now - lastUIUpdate >= 1.0 / 15 {
@@ -754,7 +744,6 @@ final class PlayerController {
         if case .recording(.video(_), _) = recording { stopRecording() } // video recordings end with the picture
         saveState()
         SettingsStore.save(settings)
-        updateCaptioning() // captions aren't visible in the background; stop listening
         scheduleBackgroundTicks()
     }
 
@@ -766,9 +755,9 @@ final class PlayerController {
         displayLink?.isPaused = false
         // Retry after a failure: permission or the network may have changed while away.
         if case .failed = captionStatus, settings.captionsEnabled, source != nil {
-            captionStatus = .off
+            transcriber.setEnabled(false)
+            updateCaptioning()
         }
-        updateCaptioning()
     }
 
     /// Slow ticks keep Now Playing, loop ends and saving going while audio plays in the background.
@@ -832,9 +821,11 @@ final class PlayerController {
         scheduleSettingsSave()
         if settings.volume != old.volume { core.setVolume(Float(settings.volume)) }
         if settings.captionsEnabled != old.captionsEnabled { updateCaptioning() }
+        // Caption changes show at once (otherwise at the next display tick).
         if settings.captionMode != old.captionMode || settings.captionStyle.persistence != old.captionStyle.persistence
-            || settings.captionsEnabled != old.captionsEnabled || settings.captionInaccuracy != old.captionInaccuracy {
-            recomposeCaptions() // style changes show at once, not at the next result
+            || settings.captionsEnabled != old.captionsEnabled || settings.captionInaccuracy != old.captionInaccuracy
+            || settings.captionEffects != old.captionEffects {
+            composeCaptions(at: clock.position, semitones: effectiveSemitones)
         }
     }
 

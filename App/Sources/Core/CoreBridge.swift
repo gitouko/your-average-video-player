@@ -95,8 +95,7 @@ enum ChannelMode: Int, Codable, CaseIterable {
 }
 
 /// The real-time player. Setters are cheap and thread-safe; render is called by AudioOutput.
-/// The C core is safe to call from any thread except where `yavp_core.h` says otherwise (the
-/// recognition feed has one reader: the captioner's feed task).
+/// The C core is safe to call from any thread except where `yavp_core.h` says otherwise.
 final class CorePlayer: @unchecked Sendable {
     let handle: OpaquePointer
     static let maxFramesPerRender = 4096
@@ -153,24 +152,6 @@ final class CorePlayer: @unchecked Sendable {
         yavp_player_source_position_at_output(handle, frame) / CoreSource.sampleRate
     }
 
-    // MARK: Recognition feed (the heard signal for captions)
-
-    struct RecognitionChunk {
-        var count: Int
-        var outputFrame: Int64
-        var breakBefore: Bool
-    }
-
-    func setRecognitionActive(_ active: Bool) { yavp_player_set_recognition_active(handle, active) }
-    func resetRecognition() { yavp_player_reset_recognition(handle) }
-
-    /// 16 kHz mono samples continuous in output time. One reader at a time.
-    func readRecognition(into samples: UnsafeMutableBufferPointer<Float>) -> RecognitionChunk {
-        guard let base = samples.baseAddress, !samples.isEmpty else { return RecognitionChunk(count: 0, outputFrame: 0, breakBefore: false) }
-        var chunk = yavp_recognition_chunk()
-        let n = Int(yavp_player_read_recognition(handle, base, Int32(samples.count), &chunk))
-        return RecognitionChunk(count: n, outputFrame: chunk.output_frame, breakBefore: chunk.break_before)
-    }
 
     func spectrum(bins: inout [Float], minHz: Float, maxHz: Float, keys: inout [Float]) {
         if keys.count < 88 { keys = [Float](repeating: -120, count: 88) }
@@ -214,5 +195,30 @@ final class CoreExport {
 
     func render(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, maxFrames: Int) -> Int {
         Int(yavp_export_render(handle, left, right, Int32(maxFrames)))
+    }
+}
+
+/// The decoded soundtrack as 16 kHz mono, for transcribing captions (`yavp_speech_reader`).
+/// Use from one thread at a time.
+final class CoreSpeechReader {
+    enum Read {
+        case samples(Int)
+        case waiting // the next audio isn't decoded yet
+        case end
+    }
+
+    private let handle: OpaquePointer
+
+    init?(source: CoreSource, startFrame: Int64) {
+        guard let h = yavp_speech_reader_create(source.handle, startFrame) else { return nil }
+        handle = h
+    }
+
+    deinit { yavp_speech_reader_destroy(handle) }
+
+    func read(into samples: UnsafeMutableBufferPointer<Float>) -> Read {
+        guard let base = samples.baseAddress, !samples.isEmpty else { return .waiting }
+        let n = yavp_speech_reader_read(handle, base, Int32(samples.count))
+        return n < 0 ? .end : n == 0 ? .waiting : .samples(Int(n))
     }
 }

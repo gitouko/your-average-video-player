@@ -16,7 +16,7 @@ set(REPO ${CMAKE_CURRENT_SOURCE_DIR}/..)
 add_library(yavpcore STATIC
   src/c_api.cpp
   src/player.cpp
-  src/recognition_feed.cpp
+  src/speech_reader.cpp
   src/source.cpp
   src/traversal_engine.cpp)
 target_include_directories(yavpcore
@@ -41,7 +41,7 @@ if(YAVP_BUILD_TESTS)
   if(APPLE)
     list(APPEND TEST_LIBS "-framework Accelerate")
   endif()
-  foreach(name ring source engine player recognition export)
+  foreach(name ring source engine player speech export)
     add_executable(test_${name} tests/test_${name}.cpp)
     target_include_directories(test_${name} PRIVATE src tests
       ${REPO}/ThirdParty/signalsmith-stretch ${REPO}/ThirdParty/signalsmith-linear/include)

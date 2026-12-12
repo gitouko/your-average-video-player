@@ -42,6 +42,16 @@ final class Mishearing: @unchecked Sendable {
 
     var isLoaded: Bool { lock.withLock { lexicon != nil } }
 
+    /// What a word sounds like played in reverse ("cat" -> "tack"), keeping capitals; spelled
+    /// backwards when no word is close, or until the word list has loaded.
+    func backwards(_ word: String) -> String {
+        guard let lexicon = lock.withLock({ lexicon }) else { return String(Lexicon.key(word).reversed()) }
+        let replacement = lexicon.backwards(Lexicon.key(word))
+        if word.count > 1 && word == word.uppercased() { return replacement.uppercased() }
+        if word.first?.isUppercase == true { return replacement.prefix(1).uppercased() + replacement.dropFirst() }
+        return replacement
+    }
+
     /// Applies caption inaccuracy (0...1) to a phrase, keeping punctuation and capitals.
     func phrase(_ text: String, inaccuracy x: Double) -> String {
         guard x > 0, let lexicon = lock.withLock({ lexicon }) else { return text }
@@ -91,6 +101,7 @@ final class Lexicon: @unchecked Sendable {
     private let indelCost: [Double]
     private let lock = NSLock()
     private var cache: [String: [String]] = [:]
+    private var backwardsCache: [String: String] = [:]
 
     static func load() throws -> Lexicon {
         guard let url = Bundle.main.url(forResource: "lexicon", withExtension: "txt") else { throw Failure() }
@@ -192,6 +203,36 @@ final class Lexicon: @unchecked Sendable {
         let result = scored.sorted { $0.score != $1.score ? $0.score < $1.score : $0.word < $1.word }.map(\.word)
         lock.withLock { cache[word] = result }
         return result
+    }
+
+    /// The word (or two) that sounds closest to `word`'s sounds in reverse order.
+    func backwards(_ word: String) -> String {
+        if let cached = lock.withLock({ backwardsCache[word] }) { return cached }
+        var result: String?
+        if let wi = index[word] {
+            let r = Array(phones[wi].reversed())
+            if let first = exact[r]?.first {
+                result = words[first]
+            } else if let b = best(near(r, pieces: false)), b.cost <= 0.8 {
+                result = words[b.word]
+            } else if r.count >= 4 {
+                var bestSplit: (cost: Double, split: Int, text: String)?
+                for split in 2..<(r.count - 1) {
+                    let left = near(Array(r[..<split]), pieces: true), right = near(Array(r[split...]), pieces: true)
+                    guard let l = best(left), let rt = best(right), l.cost + rt.cost <= 0.8 else { continue }
+                    let option = (cost: l.cost + rt.cost, split: split, text: words[l.word] + " " + words[rt.word])
+                    if let current = bestSplit {
+                        if option.cost < current.cost || (option.cost == current.cost && option.split < current.split) { bestSplit = option }
+                    } else {
+                        bestSplit = option
+                    }
+                }
+                result = bestSplit?.text
+            }
+        }
+        let answer = result ?? String(word.reversed())
+        lock.withLock { backwardsCache[word] = answer }
+        return answer
     }
 
     /// Substitutable words within one phone edit of `p`, with their cost.

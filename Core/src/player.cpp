@@ -50,7 +50,6 @@ void Player::setSource(std::shared_ptr<Source> source) {
 	playing.store(false);
 	scrubActive.store(false);
 	loopEnabled.store(false);
-	feed.reset(); // audio from the previous source is no longer of interest
 }
 
 void Player::setLoop(bool enabled, double start, double end) {
@@ -189,13 +188,11 @@ void Player::render(float *left, float *right, int frames, double hostSeconds) {
 	for (int offset = 0; offset < frames;) {
 		const int n = std::min(frames - offset, blockLimit);
 		float *l = left + offset, *r = right + offset;
-		bool discontinuity = false;
 
 		uint64_t sq = seekSeq.load(std::memory_order_acquire);
 		if (sq != appliedSeekSeq) {
 			appliedSeekSeq = sq;
 			engine.seekTo(seekTarget.load());
-			discontinuity = true;
 		}
 		engine.setSpeed(speed.load());
 		engine.setPitchSemitones(pitch.load());
@@ -239,8 +236,6 @@ void Player::render(float *left, float *right, int frames, double hostSeconds) {
 
 		publishTimeline(double(outputFrame + n), engine.position());
 
-		if (discontinuity || (wasActive && !active)) feed.markBreak();
-		if (active) feed.push(mono.data(), n, outputFrame);
 
 		uint64_t w = scopeWritten.load(std::memory_order_relaxed);
 		for (int i = 0; i < n; ++i) scope[(w + uint64_t(i)) % scopeSize].store(mono[size_t(i)], std::memory_order_relaxed);
