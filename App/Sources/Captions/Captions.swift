@@ -1,29 +1,104 @@
 import AVFoundation
 import UIKit
 
-/// Snapshot of recognised segments from the core (times are output seconds).
-struct CaptionSnapshot: Decodable, Equatable {
-    struct Word: Decodable, Equatable {
+/// Caption phrases at one moment (times are output seconds: what you heard, in hearing order).
+struct CaptionSnapshot: Equatable {
+    struct Word: Equatable {
         let text: String
         let stable: Bool
     }
 
-    struct Segment: Decodable, Equatable {
+    struct Segment: Equatable {
         let id: UInt64
         let final: Bool
-        let start: Double
-        let end: Double
         let updated: Double
         let words: [Word]
     }
 
-    let now: Double
-    let dropped: UInt64
     let segments: [Segment]
 
-    static let empty = CaptionSnapshot(now: 0, dropped: 0, segments: [])
+    static let empty = CaptionSnapshot(segments: [])
+}
 
-    static func decode(_ data: Data) -> CaptionSnapshot? { try? JSONDecoder().decode(CaptionSnapshot.self, from: data) }
+/// Recogniser results as caption phrases. Final results become finished phrases; the latest
+/// tentative result is the phrase in progress. A word of the phrase in progress is revealed once
+/// it has stopped changing for `stableSeconds` (after the words before it), and stays revealed,
+/// with its latest spelling, so word-by-word captions grow without flickering.
+struct CaptionTranscript {
+    static let stableSeconds = 0.25
+    /// Finished phrases are kept this long (the longest "phrases stay for" setting is 15 s).
+    static let keepSeconds = 20.0
+
+    private(set) var finals: [CaptionSnapshot.Segment] = []
+    private var words: [String] = []
+    private var changedAt: [Double] = []
+    private var revealed = 0
+    private var nextID: UInt64 = 1
+
+    var isEmpty: Bool { finals.isEmpty && words.isEmpty }
+
+    mutating func apply(text: String, isFinal: Bool, now: Double) {
+        let incoming = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        if isFinal {
+            if !incoming.isEmpty {
+                finals.append(CaptionSnapshot.Segment(id: nextID, final: true, updated: now,
+                                                      words: incoming.map { .init(text: $0, stable: true) }))
+                nextID += 1
+            }
+            // A final result can cover only the start of the phrase in progress: keep the rest.
+            let shared = Self.sharedPrefix(incoming, words)
+            if shared == incoming.count {
+                words.removeFirst(shared)
+                changedAt.removeFirst(shared)
+                revealed = max(0, revealed - shared)
+            } else {
+                words = []
+                changedAt = []
+                revealed = 0
+            }
+        } else {
+            changedAt = incoming.indices.map { i in
+                i < words.count && Self.key(words[i]) == Self.key(incoming[i]) ? changedAt[i] : now
+            }
+            words = incoming
+            revealed = min(revealed, words.count)
+        }
+        advance(now: now)
+    }
+
+    /// Reveals words of the phrase in progress that have settled, and drops old phrases.
+    mutating func advance(now: Double) {
+        while revealed < words.count, now - changedAt[revealed] >= Self.stableSeconds { revealed += 1 }
+        finals.removeAll { now - $0.updated > Self.keepSeconds }
+        if finals.count > 40 { finals.removeFirst(finals.count - 40) }
+    }
+
+    mutating func clear() {
+        finals = []
+        words = []
+        changedAt = []
+        revealed = 0
+    }
+
+    var snapshot: CaptionSnapshot {
+        var segments = finals
+        if !words.isEmpty {
+            segments.append(CaptionSnapshot.Segment(id: nextID, final: false, updated: changedAt.max() ?? 0,
+                                                    words: words.indices.map { .init(text: words[$0], stable: $0 < revealed) }))
+        }
+        return CaptionSnapshot(segments: segments)
+    }
+
+    /// Comparison key: case and punctuation don't count as a change ("hello" -> "Hello,").
+    static func key(_ word: String) -> String {
+        String(word.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "'" })
+    }
+
+    private static func sharedPrefix(_ a: [String], _ b: [String]) -> Int {
+        var n = 0
+        while n < a.count, n < b.count, key(a[n]) == key(b[n]) { n += 1 }
+        return n
+    }
 }
 
 /// Chooses what to show: finished phrases stay for `persistence` seconds; in word-by-word mode

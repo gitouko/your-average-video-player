@@ -43,6 +43,10 @@ struct RootView: View {
             .environment(controller)
             .preferredColorScheme(controller.settings.theme.colorScheme)
             .tint(Theme.signal)
+            // Settings opens at half height over a live player, so caption changes show on the
+            // video as you make them (drag up for the full list).
+            .presentationDetents(route == .settings ? [.medium, .large] : [.large])
+            .presentationBackgroundInteraction(route == .settings ? .enabled(upThrough: .medium) : .automatic)
         }
     }
 

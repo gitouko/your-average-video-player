@@ -38,8 +38,6 @@ jobs:
         run: |
           xcodebuild -version
           cmake --version
-      - name: Fetch PocketSphinx
-        run: Scripts/fetch-deps.sh
       - name: Unit tests (simulator)
         run: |
           sim=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
@@ -62,16 +60,17 @@ jobs:
         run: |
           app=build/DerivedData/Build/Products/Release-iphoneos/YourAverageVideoPlayer.app
           lipo -archs "$app/YourAverageVideoPlayer" | tee /dev/stderr | grep -qw arm64
-          for f in en-us/feat.params en-us/mdef en-us/means en-us/variances en-us/sendump en-us/transition_matrices en-us/noisedict en-us.lm.bin cmudict-en-us.dict; do
-            test -s "$app/SpeechModels/$f" || { echo "::error::missing SpeechModels/$f"; exit 1; }
+          for id in 0870 0880 0890 0920 0930; do
+            test -s "$app/sense_and_sensibility_01_austen_64kb-$id.wav" || { echo "::error::missing accuracy-check clip $id"; exit 1; }
           done
-          test ! -e "$app/SpeechModels/en-us-phone.lm.bin"
+          test ! -e "$app/SpeechModels"
           test -s "$app/Assets.car"
-          for key in CFBundleIdentifier CFBundleShortVersionString MinimumOSVersion UIBackgroundModes; do
+          for key in CFBundleIdentifier CFBundleShortVersionString MinimumOSVersion UIBackgroundModes NSSpeechRecognitionUsageDescription; do
             printf '%s: ' "$key"; /usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist" | tr -s ' \n' ' '; echo
           done
-          otool -L "$app/YourAverageVideoPlayer" | sed 1d
-          du -sh "$app" "$app/SpeechModels"
+          otool -L "$app/YourAverageVideoPlayer" | sed 1d | tee /tmp/linked.txt
+          grep -q "Speech.framework" /tmp/linked.txt || { echo "::error::Speech framework not linked"; exit 1; }
+          du -sh "$app"
       - name: Package IPA
         run: Scripts/package-ipa.sh build/DerivedData/Build/Products/Release-iphoneos/YourAverageVideoPlayer.app build/YourAverageVideoPlayer.ipa
       - uses: actions/upload-artifact@v4

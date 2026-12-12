@@ -3,11 +3,11 @@ import XCTest
 
 final class CaptionComposerTests: XCTestCase {
     private func segment(_ id: UInt64, final: Bool, updated: Double, _ words: [(String, Bool)]) -> CaptionSnapshot.Segment {
-        .init(id: id, final: final, start: 0, end: 1, updated: updated, words: words.map { .init(text: $0.0, stable: $0.1) })
+        .init(id: id, final: final, updated: updated, words: words.map { .init(text: $0.0, stable: $0.1) })
     }
 
     func testFinishedPhrasesExpireAfterPersistence() {
-        let s = CaptionSnapshot(now: 10, dropped: 0, segments: [
+        let s = CaptionSnapshot(segments: [
             segment(1, final: true, updated: 2, [("old", true)]),
             segment(2, final: true, updated: 9, [("recent", true), ("phrase", true)]),
         ])
@@ -15,17 +15,58 @@ final class CaptionComposerTests: XCTestCase {
     }
 
     func testWordByWordShowsOnlyStableLeadingWords() {
-        let s = CaptionSnapshot(now: 5, dropped: 0, segments: [
+        let s = CaptionSnapshot(segments: [
             segment(1, final: false, updated: 5, [("going", true), ("to", true), ("thee", false), ("store", true)]),
         ])
         XCTAssertEqual(CaptionComposer.blocks(s, mode: .wordByWord, persistence: 4, now: 5), ["going to"])
         XCTAssertEqual(CaptionComposer.blocks(s, mode: .phrases, persistence: 4, now: 5), [])
     }
 
-    func testSnapshotDecodesCoreJSON() {
-        let json = #"{"now":1.5,"dropped":0,"segments":[{"id":3,"final":true,"start":0.2,"end":1.1,"updated":1.4,"words":[{"text":"he's","stable":true}]}]}"#
-        let s = CaptionSnapshot.decode(Data(json.utf8))
-        XCTAssertEqual(s?.segments.first?.words.first?.text, "he's")
+    func testTranscriptRevealsSettledWordsAndKeepsThemShown() {
+        var t = CaptionTranscript()
+        t.apply(text: "going to the", isFinal: false, now: 0)
+        t.advance(now: 0.1)
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.1), [])
+        t.advance(now: 0.3)
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.3), ["going to the"])
+        // Capitals and punctuation are not a change; a new word waits until it settles.
+        t.apply(text: "Going to the store", isFinal: false, now: 0.35)
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.35), ["Going to the"])
+        // A revised word that was already shown stays shown with its new spelling.
+        t.apply(text: "Going to their store", isFinal: false, now: 0.4)
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.4), ["Going to their"])
+        t.advance(now: 0.7)
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 0.7), ["Going to their store"])
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .phrases, persistence: 4, now: 0.7), [])
+    }
+
+    func testFinalResultKeepsTheRestOfThePhraseInProgress() {
+        var t = CaptionTranscript()
+        t.apply(text: "the quick brown fox jumps", isFinal: false, now: 0)
+        t.apply(text: "The quick brown fox.", isFinal: true, now: 1)
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .phrases, persistence: 4, now: 1), ["The quick brown fox."])
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 1), ["The quick brown fox.", "jumps"])
+        // A final that doesn't match the phrase in progress replaces it.
+        t.apply(text: "over the hill", isFinal: false, now: 2)
+        t.apply(text: "Something else.", isFinal: true, now: 2.1)
+        XCTAssertEqual(CaptionComposer.blocks(t.snapshot, mode: .wordByWord, persistence: 4, now: 2.1), ["The quick brown fox.", "Something else."])
+    }
+
+    func testOldPhrasesAreForgotten() {
+        var t = CaptionTranscript()
+        t.apply(text: "first.", isFinal: true, now: 0)
+        t.apply(text: "second.", isFinal: true, now: 15)
+        t.advance(now: CaptionTranscript.keepSeconds + 1)
+        XCTAssertEqual(t.finals.map { $0.words.first?.text }, ["second."])
+        t.clear()
+        XCTAssertTrue(t.isEmpty)
+    }
+
+    func testWordErrorRateCountsSubstitutionsInsertionsAndDeletions() {
+        XCTAssertEqual(CaptionAccuracy.wordErrorRate(reference: "and mister john dashwood", hypothesis: "And Mr. John Dashwood"), 0)
+        XCTAssertEqual(CaptionAccuracy.wordErrorRate(reference: "he was not an ill disposed young man", hypothesis: "He was not an ill-disposed young man."), 0)
+        XCTAssertEqual(CaptionAccuracy.wordErrorRate(reference: "a b c d", hypothesis: "a x c"), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(CaptionAccuracy.wordErrorRate(reference: "a b", hypothesis: "a b c d"), 1, accuracy: 1e-9)
     }
 
     func testWrapKeepsWordsWhole() {

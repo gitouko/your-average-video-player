@@ -95,7 +95,9 @@ enum ChannelMode: Int, Codable, CaseIterable {
 }
 
 /// The real-time player. Setters are cheap and thread-safe; render is called by AudioOutput.
-final class CorePlayer {
+/// The C core is safe to call from any thread except where `yavp_core.h` says otherwise (the
+/// recognition feed has one reader: the captioner's feed task).
+final class CorePlayer: @unchecked Sendable {
     let handle: OpaquePointer
     static let maxFramesPerRender = 4096
 
@@ -151,24 +153,30 @@ final class CorePlayer {
         yavp_player_source_position_at_output(handle, frame) / CoreSource.sampleRate
     }
 
-    func enableCaptions(modelDirectory: String) throws {
-        _ = try withErrorBuffer { yavp_player_enable_captions(handle, modelDirectory, $0, $1) ? true : nil }
-    }
-    func disableCaptions() { yavp_player_disable_captions(handle) }
-    func releaseCaptions() { yavp_player_release_captions(handle) }
-    func setCaptionInaccuracy(_ intensity: Double) { yavp_player_set_caption_inaccuracy(handle, intensity) }
-    func resetCaptions() { yavp_player_reset_captions(handle) }
+    // MARK: Recognition feed (the heard signal for captions)
 
-    func captionsJSON() -> Data {
-        var buffer = [CChar](repeating: 0, count: 8192)
-        var needed = Int(yavp_player_captions_json(handle, &buffer, Int32(buffer.count)))
-        if needed >= buffer.count {
-            buffer = [CChar](repeating: 0, count: needed + 1)
-            needed = Int(yavp_player_captions_json(handle, &buffer, Int32(buffer.count)))
-        }
-        return buffer.withUnsafeBufferPointer { ptr in
-            Data(bytes: ptr.baseAddress!, count: min(needed, buffer.count - 1))
-        }
+    struct RecognitionChunk {
+        var count: Int
+        var outputFrame: Int64
+        var breakBefore: Bool
+    }
+
+    func setRecognitionActive(_ active: Bool) { yavp_player_set_recognition_active(handle, active) }
+    func setCaptionInaccuracy(_ intensity: Double) { yavp_player_set_caption_inaccuracy(handle, intensity) }
+    func resetRecognition() { yavp_player_reset_recognition(handle) }
+
+    /// 16 kHz mono samples continuous in output time. One reader at a time.
+    func readRecognition(into samples: UnsafeMutableBufferPointer<Float>) -> RecognitionChunk {
+        guard let base = samples.baseAddress, !samples.isEmpty else { return RecognitionChunk(count: 0, outputFrame: 0, breakBefore: false) }
+        var chunk = yavp_recognition_chunk()
+        let n = Int(yavp_player_read_recognition(handle, base, Int32(samples.count), &chunk))
+        return RecognitionChunk(count: n, outputFrame: chunk.output_frame, breakBefore: chunk.break_before)
+    }
+
+    /// Applies the caption inaccuracy to a 16 kHz clip as the recognition feed would.
+    static func applyCaptionInaccuracy(_ samples: inout [Float], intensity: Double) {
+        let count = Int32(samples.count)
+        samples.withUnsafeMutableBufferPointer { yavp_apply_caption_inaccuracy($0.baseAddress, count, intensity) }
     }
 
     func spectrum(bins: inout [Float], minHz: Float, maxHz: Float, keys: inout [Float]) {

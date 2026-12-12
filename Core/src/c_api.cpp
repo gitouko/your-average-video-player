@@ -99,17 +99,32 @@ double yavp_player_source_position_at_output(const yavp_player *p, double frame)
 void yavp_player_render(yavp_player *p, float *l, float *r, int frames, double host) { p->player.render(l, r, frames, host); }
 void yavp_player_maintain(yavp_player *p) { p->player.maintain(); }
 
-bool yavp_player_enable_captions(yavp_player *p, const char *modelDir, char *error, int size) {
-	std::string err;
-	if (p->player.enableCaptions(modelDir ? modelDir : "", err)) return true;
-	copyString(err, error, size);
-	return false;
+void yavp_player_set_recognition_active(yavp_player *p, bool active) { p->player.recognition().setActive(active); }
+void yavp_player_set_caption_inaccuracy(yavp_player *p, double x) { p->player.recognition().setIntensity(x); }
+void yavp_player_reset_recognition(yavp_player *p) { p->player.recognition().reset(); }
+
+int yavp_player_read_recognition(yavp_player *p, float *samples, int max, yavp_recognition_chunk *chunk) {
+	if (!samples || max <= 0) return 0;
+	yavp::RecognitionChunk c;
+	size_t n = p->player.recognition().read(samples, size_t(max), c);
+	if (chunk && n > 0) {
+		chunk->output_frame = c.outputFrame;
+		chunk->break_before = c.breakBefore;
+	}
+	return int(n);
 }
-void yavp_player_disable_captions(yavp_player *p) { p->player.disableCaptions(); }
-void yavp_player_release_captions(yavp_player *p) { p->player.releaseCaptions(); }
-void yavp_player_set_caption_inaccuracy(yavp_player *p, double x) { p->player.setCaptionInaccuracy(x); }
-void yavp_player_reset_captions(yavp_player *p) { p->player.resetCaptions(); }
-int yavp_player_captions_json(yavp_player *p, char *buffer, int size) { return copyString(p->player.captionsJson(), buffer, size); }
+
+void yavp_apply_caption_inaccuracy(float *samples, int count, double intensity) {
+	if (!samples || count <= 0) return;
+	const double shift = yavp::inaccuracyShiftHz(intensity);
+	if (shift <= 0) return;
+	yavp::FrequencyShifter shifter;
+	shifter.process(samples, size_t(count), shift);
+}
+
+uint64_t yavp_player_recognition_dropped(const yavp_player *p) {
+	return const_cast<yavp_player *>(p)->player.recognition().droppedFrames();
+}
 
 void yavp_player_spectrum(yavp_player *p, float *bins, int count, float minHz, float maxHz, float *keys) {
 	p->player.spectrum(bins, count, minHz, maxHz, keys);

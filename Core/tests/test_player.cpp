@@ -187,34 +187,32 @@ TEST(large_render_requests_are_split) {
 	CHECK(rms(l, 2000, 10000) > 0.2);
 }
 
-TEST(captions_can_be_controlled_while_models_load) {
-	// The app loads the models on a background thread while the UI may toggle captions,
-	// move the inaccuracy slider or poll for captions. Run under ThreadSanitizer to check races.
+TEST(recognition_feed_hears_the_output) {
 	Player p(block);
-	std::atomic<bool> done{false};
-	bool loaded = false;
-	std::string err;
-	std::thread loader([&] {
-		loaded = p.enableCaptions(YAVP_MODEL_DIR, err);
-		done.store(true);
-	});
-	int calls = 0;
-	while (!done.load()) {
-		p.setCaptionInaccuracy(0.7);
-		CHECK(p.captionsJson().front() == '{');
-		p.resetCaptions();
-		p.disableCaptions();
-		++calls;
-		// UI-rate polling. A tight loop would also be wrong for TSan: millions of accesses
-		// overflow its history and it forgets the reads that race with the load.
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
-	loader.join();
-	CHECK(loaded);
-	CHECK(calls > 0);
-	CHECK(!p.captionsActive()); // switched off during the load, so it must not come up running
-	CHECK(p.enableCaptions(YAVP_MODEL_DIR, err));
-	CHECK(p.captionsActive());
-	p.releaseCaptions();
-	CHECK(!p.captionsActive());
+	p.setSource(sineSource(1000, 20));
+	run(p, 0.01);
+	auto &feed = p.recognition();
+	feed.setActive(true);
+	p.setPlaying(true);
+	run(p, 1);
+	std::vector<float> buf(48000);
+	yavp::RecognitionChunk c;
+	size_t n = feed.read(buf.data(), buf.size(), c);
+	CHECK(n >= 15000 && n <= 16000);
+	CHECK(c.breakBefore);
+	buf.resize(n);
+	CHECK_NEAR(measureFrequency(buf, 2000, n) / 3, 1000, 2);
+	// Pausing ends the continuous stretch; resuming starts a new one.
+	p.setPlaying(false);
+	run(p, 0.2);
+	feed.read(buf.data(), buf.size(), c);
+	p.setPlaying(true);
+	run(p, 0.2);
+	buf.resize(48000);
+	CHECK(feed.read(buf.data(), buf.size(), c) > 0);
+	CHECK(c.breakBefore);
+	// Switched off: nothing is queued.
+	feed.setActive(false);
+	run(p, 0.2);
+	CHECK(feed.read(buf.data(), buf.size(), c) == 0);
 }

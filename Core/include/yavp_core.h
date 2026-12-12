@@ -1,4 +1,4 @@
-/* C interface to the playback, caption and analysis core of Your average video player.
+/* C interface to the playback, caption-feed and analysis core of Your average video player.
  * All audio is 48 kHz. Frames are per-channel sample indices at 48 kHz.
  * Threading rules are stated per function; "audio thread" means the real-time render callback. */
 #ifndef YAVP_CORE_H
@@ -83,17 +83,26 @@ void yavp_player_maintain(yavp_player *player);
 
 /* ---- Captions ---- */
 
-/* Loads models from model_dir (slow: call off the main thread). Returns false with an error. */
-bool yavp_player_enable_captions(yavp_player *player, const char *model_dir, char *error, int error_size);
-void yavp_player_disable_captions(yavp_player *player);
-void yavp_player_release_captions(yavp_player *player);
+/* The heard signal for the app's speech recogniser: mono, 16 kHz, with the caption inaccuracy
+ * applied (it never reaches what you hear or record). While active, the audio thread queues up
+ * to 8 s; read it from one thread at a time. */
+void yavp_player_set_recognition_active(yavp_player *player, bool active);
 void yavp_player_set_caption_inaccuracy(yavp_player *player, double intensity); /* 0 ... 1 */
-void yavp_player_reset_captions(yavp_player *player);
-/* Writes a JSON snapshot:
- *   {"now":s,"dropped":frames,"segments":[{"id":n,"final":b,"start":s,"end":s,"updated":s,
- *     "words":[{"text":"...","stable":b}]}]}
- * Times are output seconds (output frame / 48000). Returns the length needed (excluding NUL). */
-int yavp_player_captions_json(yavp_player *player, char *buffer, int size);
+/* Drops queued audio at the next read. */
+void yavp_player_reset_recognition(yavp_player *player);
+
+typedef struct {
+    int64_t output_frame; /* player output frame (48 kHz) heard at the first sample */
+    bool break_before;    /* not continuous with the previous read (seek, loop, pause, drop) */
+} yavp_recognition_chunk;
+
+/* Writes up to max samples that are continuous in output time; returns the count (0 if none). */
+int yavp_player_read_recognition(yavp_player *player, float *samples, int max, yavp_recognition_chunk *chunk);
+uint64_t yavp_player_recognition_dropped(const yavp_player *player);
+
+/* Applies the caption inaccuracy to a whole 16 kHz mono clip in place, exactly as the feed does
+ * (for measuring recognition accuracy offline). */
+void yavp_apply_caption_inaccuracy(float *samples, int count, double intensity);
 
 /* ---- Analysis ---- */
 

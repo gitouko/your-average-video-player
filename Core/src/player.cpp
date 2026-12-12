@@ -39,9 +39,7 @@ Player::Player(int maxFrames) : blockLimit(std::clamp(maxFrames, 1, maxBlock)), 
 	outputLatency = engine.outputLatency();
 }
 
-Player::~Player() {
-	releaseCaptions();
-}
+Player::~Player() = default;
 
 void Player::setSource(std::shared_ptr<Source> source) {
 	{
@@ -52,7 +50,7 @@ void Player::setSource(std::shared_ptr<Source> source) {
 	playing.store(false);
 	scrubActive.store(false);
 	loopEnabled.store(false);
-	resetCaptions();
+	feed.reset(); // audio from the previous source is no longer of interest
 }
 
 void Player::setLoop(bool enabled, double start, double end) {
@@ -106,69 +104,6 @@ double Player::sourcePositionAtOutput(double frame) const {
 		prevPos = p;
 	}
 	return prevPos;
-}
-
-// Caption control may be called from any non-audio thread (the app loads models in the
-// background while the UI can toggle captions or move the inaccuracy slider). captionMutex
-// guards the owner and the wanted state; the slow model load runs without holding it.
-bool Player::enableCaptions(const std::string &modelDir, std::string &error) {
-	{
-		std::lock_guard<std::mutex> lock(captionMutex);
-		captionsWanted = true;
-		if (recognizerOwner) {
-			recognizerOwner->setActive(true);
-			return true;
-		}
-	}
-	auto r = Recognizer::create(modelDir, error);
-	if (!r) return false;
-	std::lock_guard<std::mutex> lock(captionMutex);
-	if (!recognizerOwner) { // otherwise a concurrent call installed one first; discard ours
-		r->setIntensity(captionIntensity);
-		recognizerOwner = std::move(r);
-		recognizer.store(recognizerOwner.get());
-	}
-	recognizerOwner->setActive(captionsWanted);
-	return true;
-}
-
-void Player::disableCaptions() {
-	std::lock_guard<std::mutex> lock(captionMutex);
-	captionsWanted = false;
-	if (recognizerOwner) recognizerOwner->setActive(false);
-}
-
-void Player::releaseCaptions() {
-	std::lock_guard<std::mutex> lock(captionMutex);
-	if (!recognizerOwner) return;
-	recognizer.store(nullptr);
-	// Wait until the audio thread is outside any render that might still hold the pointer.
-	uint64_t e = renderEpoch.load();
-	if (e & 1)
-		while (renderEpoch.load() == e) std::this_thread::yield();
-	recognizerOwner.reset();
-}
-
-void Player::setCaptionInaccuracy(double x) {
-	std::lock_guard<std::mutex> lock(captionMutex);
-	captionIntensity = x;
-	if (recognizerOwner) recognizerOwner->setIntensity(x);
-}
-
-void Player::resetCaptions() {
-	std::lock_guard<std::mutex> lock(captionMutex);
-	if (recognizerOwner) recognizerOwner->reset();
-}
-
-bool Player::captionsActive() {
-	std::lock_guard<std::mutex> lock(captionMutex);
-	return recognizerOwner && recognizerOwner->active();
-}
-
-std::string Player::captionsJson() {
-	std::lock_guard<std::mutex> lock(captionMutex);
-	if (!recognizerOwner) return "{\"now\":0,\"dropped\":0,\"segments\":[]}";
-	return recognizerOwner->snapshotJson();
 }
 
 void Player::spectrum(float *bins, int count, float minHz, float maxHz, float *keys) {
@@ -234,7 +169,6 @@ void Player::maintain() {
 }
 
 void Player::render(float *left, float *right, int frames, double hostSeconds) {
-	renderEpoch.fetch_add(1); // odd while rendering
 	statusCallbackFrame.store(outputFrame);
 	statusHostSeconds.store(hostSeconds);
 
@@ -252,7 +186,6 @@ void Player::render(float *left, float *right, int frames, double hostSeconds) {
 		}
 	}
 
-	Recognizer *rec = recognizer.load();
 	for (int offset = 0; offset < frames;) {
 		const int n = std::min(frames - offset, blockLimit);
 		float *l = left + offset, *r = right + offset;
@@ -306,10 +239,8 @@ void Player::render(float *left, float *right, int frames, double hostSeconds) {
 
 		publishTimeline(double(outputFrame + n), engine.position());
 
-		if (rec) {
-			if (discontinuity || (wasActive && !active)) rec->markBreak();
-			if (active && rec->active()) rec->push(mono.data(), n, outputFrame);
-		}
+		if (discontinuity || (wasActive && !active)) feed.markBreak();
+		if (active) feed.push(mono.data(), n, outputFrame);
 
 		uint64_t w = scopeWritten.load(std::memory_order_relaxed);
 		for (int i = 0; i < n; ++i) scope[(w + uint64_t(i)) % scopeSize].store(mono[size_t(i)], std::memory_order_relaxed);
@@ -340,7 +271,6 @@ void Player::render(float *left, float *right, int frames, double hostSeconds) {
 	statusStarving.store(engine.starved());
 	statusScrubbing.store(engine.isScrubbing());
 	statusOutputFrame.store(outputFrame);
-	renderEpoch.fetch_add(1);
 }
 
 } // namespace yavp

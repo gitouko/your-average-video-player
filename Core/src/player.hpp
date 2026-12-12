@@ -2,7 +2,7 @@
 // The audio-thread side of the app: owns the traversal engine and the taps that other parts
 // read (captions, recording, spectrum, position timeline). UI-thread setters only store
 // atomics; render() applies them at the start of each block.
-#include "recognizer.hpp"
+#include "recognition_feed.hpp"
 #include "spsc_ring.hpp"
 #include "traversal_engine.hpp"
 
@@ -47,13 +47,8 @@ public:
 	// Source position heard at `outputFrame` (accounts for the stretcher's output latency).
 	double sourcePositionAtOutput(double outputFrame) const;
 
-	bool enableCaptions(const std::string &modelDir, std::string &error);
-	void disableCaptions();
-	void releaseCaptions(); // frees the recogniser (memory warning)
-	void setCaptionInaccuracy(double x);
-	void resetCaptions();
-	std::string captionsJson();
-	bool captionsActive(); // a recogniser exists and is listening
+	// Captions: the heard signal for the app's speech recogniser (see RecognitionFeed).
+	RecognitionFeed &recognition() { return feed; }
 
 	// Magnitudes in dB of the most recent output: `count` log-spaced bins over [minHz, maxHz]
 	// and, if `keys` is not null, the 88 piano keys A0..C8.
@@ -90,13 +85,7 @@ private:
 	std::shared_ptr<Source> pendingSource;
 	std::shared_ptr<const Source> retiredSource, currentSourceForMaintenance;
 
-	// Recogniser lifetime: the audio thread uses it between renderEpoch increments.
-	std::mutex captionMutex; // control threads only, never the audio thread
-	std::unique_ptr<Recognizer> recognizerOwner;
-	bool captionsWanted = false;
-	double captionIntensity = 0;
-	std::atomic<Recognizer *> recognizer{nullptr};
-	std::atomic<uint64_t> renderEpoch{0};
+	RecognitionFeed feed;
 
 	// Audio-thread state.
 	uint64_t appliedSeekSeq = 0;

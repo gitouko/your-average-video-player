@@ -20,6 +20,18 @@ struct StoredColor: Codable, Equatable {
 
     static let white = StoredColor(red: 1, green: 1, blue: 1)
     static let black = StoredColor(red: 0, green: 0, blue: 0)
+
+    static let textPalette: [(name: String, color: StoredColor)] = [
+        ("White", .white), ("Yellow", StoredColor(red: 1, green: 0.86, blue: 0.2)),
+        ("Cyan", StoredColor(red: 0.35, green: 0.9, blue: 1)), ("Green", StoredColor(red: 0.45, green: 1, blue: 0.45)),
+        ("Pink", StoredColor(red: 1, green: 0.5, blue: 0.8)), ("Orange", StoredColor(red: 1, green: 0.62, blue: 0.11)),
+        ("Black", .black),
+    ]
+    static let backgroundPalette: [(name: String, color: StoredColor)] = [
+        ("Black", .black), ("Dark grey", StoredColor(red: 0.2, green: 0.2, blue: 0.22)),
+        ("Navy", StoredColor(red: 0.05, green: 0.1, blue: 0.3)), ("Purple", StoredColor(red: 0.3, green: 0.1, blue: 0.4)),
+        ("White", .white),
+    ]
 }
 
 enum ThemeChoice: String, Codable, CaseIterable, Identifiable {

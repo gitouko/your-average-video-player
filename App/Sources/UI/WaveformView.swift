@@ -22,12 +22,29 @@ struct WaveformPanel: UIViewRepresentable {
         view.channel = controller.channelMode
         view.decodedFraction = controller.decodeProgress
         view.mediaID = controller.current?.id
-        view.setNeedsDisplay()
+        // Redraw only when one of these changed: this runs whenever any setting changes.
+        let signature = WaveformCanvas.Signature(loopStart: controller.loopStart, loopEnd: controller.loopEnd,
+                                                 loopEnabled: controller.loopEnabled, markers: controller.markers,
+                                                 channel: controller.channelMode, decoded: controller.decodeProgress,
+                                                 media: controller.current?.id)
+        if signature != view.lastSignature {
+            view.lastSignature = signature
+            view.setNeedsDisplay()
+        }
     }
 }
 
 final class WaveformCanvas: UIView {
+    struct Signature: Equatable {
+        var loopStart: Double?, loopEnd: Double?, loopEnabled: Bool
+        var markers: [Marker]
+        var channel: ChannelMode
+        var decoded: Double
+        var media: UUID?
+    }
+
     weak var controller: PlayerController?
+    var lastSignature: Signature?
     var span: Double = 8
     var loop: (Double?, Double?, Bool) = (nil, nil, false)
     var markers: [Marker] = []
