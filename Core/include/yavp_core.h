@@ -93,7 +93,11 @@ void yavp_player_render(yavp_player *player, float *left, float *right, int fram
 /* Off the audio thread, about 10 times a second. */
 void yavp_player_maintain(yavp_player *player);
 
-/* ---- Captions ---- */
+/* ---- Analysis ---- */
+
+/* dB (0 = full-scale sine, floor -120) of recent output: bin_count log-spaced bins over
+ * [min_hz, max_hz] and, if keys is not NULL, the 88 piano keys A0...C8. */
+void yavp_player_spectrum(yavp_player *player, float *bins, int bin_count, float min_hz, float max_hz, float *keys);
 
 /* ---- Recording tap (processed output) ---- */
 
