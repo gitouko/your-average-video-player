@@ -1,0 +1,52 @@
+name: Speech probe
+on:
+  push:
+    branches: [probe-speech]
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: sw_vers; xcodebuild -version; sysctl -n machdep.cpu.brand_string hw.model || true
+      - name: Build probe
+        run: |
+          cat > /tmp/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>com.gitouko.speechprobe</string>
+            <key>CFBundleName</key><string>speechprobe</string>
+            <key>NSSpeechRecognitionUsageDescription</key><string>Probe</string>
+          </dict></plist>
+          PLIST
+          swiftc -O probes/speech/probe.swift -o /tmp/probe -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker /tmp/Info.plist
+      - name: Test audio
+        run: |
+          Scripts/fetch-deps.sh
+          mkdir -p /tmp/data && cd /tmp/data
+          for set in test-clean test-other; do curl -sSfL --retry 3 "https://www.openslr.org/resources/12/$set.tar.gz" | tar xz; done
+          python3 - <<'PY'
+          import glob, os
+          lines, refs = [], []
+          for prefix, root in [("clean-", "LibriSpeech/test-clean"), ("other-", "LibriSpeech/test-other")]:
+              utts = []
+              for t in sorted(glob.glob(f"{root}/*/*/*.trans.txt")):
+                  for l in open(t):
+                      uid, text = l.strip().split(" ", 1)
+                      utts.append((uid, os.path.join(os.path.dirname(t), uid + ".flac"), text))
+              for uid, path, text in utts[::20]:
+                  lines.append(f"{os.path.abspath(path)}\t{prefix}{uid}"); refs.append(f"{prefix}{uid}\t{text}")
+          lv = os.environ["GITHUB_WORKSPACE"] + "/ThirdParty/pocketsphinx/test/data/librivox"
+          for w in sorted(glob.glob(lv + "/*.wav")):
+              uid = os.path.basename(w)[:-4]
+              lines.append(f"{w}\tlibrivox-{uid}"); refs.append(f"librivox-{uid}\t{open(w[:-4] + '.txt').read().strip()}")
+          open("/tmp/list.tsv", "w").write("\n".join(lines) + "\n"); open("/tmp/refs.tsv", "w").write("\n".join(refs) + "\n")
+          print(len(lines), "utterances")
+          PY
+      - name: Transcribe
+        run: /tmp/probe /tmp/list.tsv | tee /tmp/probe.log
+      - name: Word error rate
+        if: always()
+        run: python3 probes/speech/wer.py /tmp/refs.tsv /tmp/probe.log clean- other- librivox- | tee -a "$GITHUB_STEP_SUMMARY"
